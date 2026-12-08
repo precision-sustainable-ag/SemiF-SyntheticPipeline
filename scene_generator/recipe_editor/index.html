@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Synthetic Scene Generator</title>
+  <script>
+    const nativeFetch = window.fetch.bind(window);
+    const pending = [];
+    let active = null;
+    let sequence = 0;
+    let editorLoaded = false;
+
+    function send(type, data) {
+      window.parent.postMessage({isStreamlitMessage: true, type, ...data}, '*');
+    }
+
+    function pump() {
+      if (active || !pending.length) return;
+      active = pending.shift();
+      send('streamlit:setComponentValue', {dataType: 'json', value: active.request});
+    }
+
+    window.fetch = function(input, init = {}) {
+      const path = typeof input === 'string' ? input : input.url;
+      if (!path.startsWith('/api/')) return nativeFetch(input, init);
+      return new Promise((resolve, reject) => {
+        let body = null;
+        try {
+          if (init.body !== undefined) body = JSON.parse(init.body);
+        } catch (error) {
+          reject(error);
+          return;
+        }
+        const request = {
+          id: `${Date.now()}-${++sequence}`,
+          method: init.method || 'GET',
+          path,
+          body,
+        };
+        pending.push({request, resolve, reject});
+        pump();
+      });
+    };
+
+    window.sceneImage = async function(path) {
+      const response = await window.fetch(path);
+      if (!response.ok) throw new Error((await response.json()).error || 'Image unavailable');
+      return (await response.json()).data_url;
+    };
+
+    function syncFrameHeight() {
+      send('streamlit:setFrameHeight', {height: Math.max(1, window.innerHeight)});
+    }
+
+    window.addEventListener('resize', syncFrameHeight);
+
+    function loadEditor(html) {
+      const parsed = new DOMParser().parseFromString(html, 'text/html');
+      for (const style of parsed.head.querySelectorAll('style')) {
+        document.head.appendChild(style.cloneNode(true));
+      }
+      const scripts = [...parsed.body.querySelectorAll('script')];
+      for (const script of scripts) script.remove();
+      document.body.innerHTML = parsed.body.innerHTML;
+      for (const source of scripts) {
+        const script = document.createElement('script');
+        script.textContent = source.textContent;
+        document.body.appendChild(script);
+      }
+      editorLoaded = true;
+      syncFrameHeight();
+    }
+
+    window.addEventListener('message', event => {
+      if (event.source !== window.parent || event.data?.type !== 'streamlit:render') return;
+      const args = event.data.args || {};
+      if (!editorLoaded && args.html) loadEditor(args.html);
+      const reply = args.reply;
+      if (!active || !reply || reply.id !== active.request.id) return;
+      const task = active;
+      active = null;
+      if (reply.ok) {
+        task.resolve({ok: true, status: 200, json: async () => reply.body});
+      } else {
+        task.resolve({ok: false, status: 400,
+          json: async () => ({error: reply.error || 'Request failed'})});
+      }
+      pump();
+    });
+
+    send('streamlit:componentReady', {apiVersion: 1});
+    syncFrameHeight();
+  </script>
+</head>
+<body></body>
+</html>
