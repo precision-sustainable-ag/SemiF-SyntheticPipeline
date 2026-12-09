@@ -150,16 +150,22 @@ def editor_page() -> None:
         st.error(str(exc))
 
 
-def main() -> None:
+def dataset_page_entry() -> None:
     from scene_generator.dataset_page import dataset_page
 
+    dataset_page(services()[0])
+
+
+def main() -> None:
     st.set_page_config(page_title="Synthetic Scene Generator", layout="wide",
                        initial_sidebar_state="collapsed")
-    pages = [
-        st.Page(editor_page, title="Recipe Editor", default=True),
-        st.Page(lambda: dataset_page(services()[0]), title="Build Dataset",
-                url_path="build-dataset"),
-    ]
+    pages = [st.Page(editor_page, title="Recipe Editor", default=True)]
+    if ((HERE / "dataset_page.py").is_file()
+            and (HERE / "dataset_component" / "index.html").is_file()
+            and (HERE / "build_dataset.html").is_file()
+            and (HERE.parent / "src" / "scene_generation" / "build_dataset.py").is_file()):
+        pages.append(st.Page(dataset_page_entry, title="Build Dataset",
+                             url_path="build-dataset"))
     st.navigation(pages, position="top").run()
 
 
