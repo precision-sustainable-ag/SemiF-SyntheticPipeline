@@ -1,0 +1,819 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Synthetic Scene Generator</title>
+  <style>
+    :root { color-scheme: dark; font-family: monospace; background: #171717; color: #ddd; }
+    body { margin: 0; }
+    #workspace { position: fixed; inset: 0 390px 0 0; display: grid; place-items: center; }
+    .canvas-wrap { position: relative; width: min(calc(100vw - 410px), calc(100vh - 20px)); aspect-ratio: 1; background: #080808; }
+    canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+    #paint { cursor: crosshair; touch-action: none; opacity: .55; }
+    #ghost { pointer-events: none; }
+    aside { position: fixed; top: 10px; right: 10px; width: 370px; max-height: calc(100vh - 20px);
+            overflow-y: auto; box-sizing: border-box; padding: 10px; background: #242424; border: 1px solid #555; }
+    h1 { font-size: 1.2rem; margin: 0 0 8px; }
+    h2 { font-size: 1rem; margin-bottom: 6px; }
+    label { display: block; margin: 7px 0; }
+    input[type=text], input[type=number], input[type=search], select { width: 100%; box-sizing: border-box; font: inherit; }
+    button { font: inherit; margin: 2px 2px 2px 0; }
+    input[type=range] { width: 100%; }
+    button.active { outline: 1px solid #aaa; font-weight: bold; }
+    #status { white-space: pre-wrap; border: 1px solid #555; padding: 5px; margin: 8px 0; min-height: 2em; }
+    .hint { color: #aaa; }
+    .thumb-box { height: 125px; display: grid; place-items: center; border: 1px solid #555; }
+    .thumb-box img { max-width: 145px; max-height: 120px; }
+    #rules { list-style: none; padding: 0; max-height: 180px; overflow-y: auto; }
+    #rules li { margin: 3px 0; }
+    .background-choice { display: flex; align-items: center; gap: 10px; width: 100%;
+      min-height: 82px; padding: 6px; text-align: left; background: #343434; color: inherit;
+      border: 1px solid #777; cursor: pointer; }
+    .background-choice img { width: 72px; height: 72px; object-fit: cover; background: #111; }
+    .background-choice span { overflow-wrap: anywhere; }
+    #background_picker { box-sizing: border-box; width: min(980px, 96vw); max-height: 92vh;
+      padding: 16px; color: #ddd; background: #242424; border: 1px solid #777; }
+    #background_picker::backdrop { background: rgba(0, 0, 0, .78); }
+    .picker-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .picker-header h2 { margin: 0; }
+    .background-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+      gap: 10px; max-height: min(65vh, 680px); overflow-y: auto; }
+    .background-card { padding: 5px; min-width: 0; text-align: left; color: inherit;
+      background: #333; border: 1px solid #666; cursor: pointer; }
+    .background-card:hover, .background-card.selected { border-color: #fff; }
+    .background-thumb { position: relative; width: 100%; aspect-ratio: 1 / 1;
+      overflow: hidden; background: #111; }
+    .background-thumb img { position: absolute; inset: 0; width: 100%; height: 100%;
+      object-fit: cover; }
+    .background-card span { display: block; margin-top: 4px; font-size: .75rem;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .picker-footer { display: flex; align-items: center; justify-content: space-between;
+      gap: 10px; margin-top: 10px; }
+    .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+    .pair label { margin: 4px 0; }
+    details { margin: 10px 0; }
+    [hidden] { display: none !important; }
+    @media (max-width: 820px) {
+      #workspace { position: relative; inset: auto; min-height: 65vh; }
+      .canvas-wrap { width: min(96vw, 65vh); }
+      aside { position: relative; top: auto; right: auto; width: 100%; max-height: none; }
+    }
+  </style>
+</head>
+<body>
+  <div id="workspace"><div class="canvas-wrap">
+    <canvas id="photo" width="1024" height="1024"></canvas>
+    <canvas id="paint" width="512" height="512"></canvas>
+    <canvas id="ghost" width="1024" height="1024" aria-hidden="true"></canvas>
+  </div></div>
+  <aside aria-label="Recipe editor">
+    <h1>Synthetic Scene Generator</h1>
+    <p class="hint">Design reusable placement rules, then reroll to sample different cutouts.</p>
+    <details id="scene_section" open><summary>Recipe and background</summary>
+    <label>Recipe ID<input id="recipe_id" type="text" value="soy_trial_01"></label>
+    <div id="revision_text">Revision 1</div>
+    <div id="save_state">Unsaved recipe</div>
+    <label>Background</label>
+    <select id="background" hidden aria-label="Selected background"></select>
+    <button id="background_picker_button" class="background-choice" type="button"
+      aria-label="Choose background" aria-haspopup="dialog">
+      <img id="background_selected_image" alt="Selected background thumbnail">
+      <span id="background_selected_name">Choose a background</span>
+    </button>
+    <dialog id="background_picker" aria-label="Choose a background">
+      <div class="picker-header"><h2>Choose a background</h2>
+        <button id="background_picker_close" type="button">Close</button></div>
+      <div id="background_results" role="status"></div>
+      <div id="background_grid" class="background-grid"></div>
+      <div class="picker-footer"><button id="background_previous" type="button">Previous</button>
+        <span id="background_page"></span>
+        <button id="background_next" type="button">Next</button></div>
+    </dialog>
+    <label>Assumed background footprint, cm²<input id="footprint" type="number" min="1" max="1000000000" step="any" value="7500"></label>
+    <label>Max uses of one cutout per image<input id="reuse_limit" type="number" min="1" max="80" step="1" value="80"></label>
+    </details>
+    <details id="asset_section" open><summary>Add rule and browse examples</summary>
+    <button class="mode" data-mode="select">Select rule</button>
+    <button class="mode active" data-mode="stamp_crop">Stamp crop slot</button>
+    <button class="mode" data-mode="stamp_weed">Stamp weed slot</button>
+    <button class="mode" data-mode="crop">Paint crop zone</button>
+    <button class="mode" data-mode="weed">Paint weed zone</button>
+    <button class="mode" data-mode="exclude">Paint exclusion</button>
+    <button class="mode" data-mode="erase">Erase paint</button>
+    <div id="status" role="status">Loading assets…</div>
+    <div id="loading" role="status" aria-live="polite" hidden><span id="loading_text"></span> <progress></progress></div>
+    <label>Browse example batch<select id="batch"><option value="">Select a cutout batch</option></select></label>
+    <p class="hint">This batch supplies examples and new-rule defaults. Each rule has its own eligible batches.</p>
+    <label>Find example cutout<input id="cutout_search" type="search" placeholder="Species or cutout ID"></label>
+    <label>Example cutout<select id="cutout" disabled></select></label>
+    <div class="thumb-box"><img id="thumbnail" alt="Selected cutout"></div>
+    <p id="cutout_info" class="hint"></p>
+    <label>Stamp rotation <span id="rotation_value">0°</span><input id="rotation" type="range" min="0" max="359" value="0"></label>
+    <label><input id="flip" type="checkbox"> Flip stamped slot horizontally</label>
+
+    <p class="hint">Shift + scroll over the image rotates the example cutout. A stamp uses its species and approximate size as replaceable defaults.</p>
+    <hr>
+    <h2>Zone painting</h2>
+    <label>Rule class<select id="zone_class"><option value="crop">Crop</option><option value="weed">Weed</option></select></label>
+    <div class="pair">
+      <label>Minimum count<input id="zone_min" type="number" min="0" max="80" value="2"></label>
+      <label>Maximum count<input id="zone_max" type="number" min="0" max="80" value="4"></label>
+    </div>
+    <p class="hint">No paint for this class means anywhere except blue exclusions. A saved zone constrains plant centers; cutouts may extend past the image edge.</p>
+    <label>Brush width <span id="brush_value">26</span><input id="brush" type="range" min="5" max="90" value="26"></label>
+    <div id="paint_state">No pending paint</div>
+    <button id="undo" disabled>Undo</button><button id="redo" disabled>Redo</button>
+    <button id="new_zone">New zone draft</button>
+    <button id="clear_paint">Clear painting</button>
+    <button id="add_zone">Add zone rule</button>
+    <button id="update_zone" hidden>Apply zone painting</button>
+    <button id="discard_paint" hidden>Discard zone painting</button>
+    </details>
+    <h2>Recipe rules</h2>
+    <ol id="rules"></ol>
+    <p class="hint">Select a rule here or click its slot or zone on the image. Slots render before zones.</p>
+    <details id="inspector_section" open><summary>Selected rule settings</summary>
+    <div id="rule_editor" hidden>
+      <strong id="selected_title"></strong>
+      <label>Rule ID<input id="rule_id" type="text"></label>
+      <label>Eligible batches (comma separated)<input id="rule_batches" type="text"></label>
+      <label>Species (comma separated; blank means all in class)<input id="rule_species" type="text"></label>
+      <div class="pair">
+        <label>Min bbox cm²<input id="rule_area_min" type="number" min="0" step="any"></label>
+        <label>Max bbox cm²<input id="rule_area_max" type="number" min="0" step="any"></label>
+      </div>
+      <label><input id="rule_validated" type="checkbox"> Validated cutouts only</label>
+      <p id="eligible_count" class="hint">Eligible cutouts: checking…</p>
+      <div class="pair">
+        <label>Rotation center °<input id="rule_rotation" type="number" min="0" max="359"></label>
+        <label>Rotation jitter °<input id="rule_rotation_jitter" type="number" min="0" max="180"></label>
+      </div>
+      <div class="pair">
+        <label>Min scale<input id="rule_scale_min" type="number" min="0.1" max="5" step="0.01"></label>
+        <label>Max scale<input id="rule_scale_max" type="number" min="0.1" max="5" step="0.01"></label>
+      </div>
+      <label>Max bbox overlap (0–1)<input id="rule_overlap" type="number" min="0" max="1" step="0.01"></label>
+      <div id="slot_fields">
+        <label>Position jitter X/Y (fraction of image)<input id="rule_jitter" type="number" min="0" max="1" step="0.01"></label>
+        <label><input id="rule_pin" type="checkbox"> Pin selected example cutout</label>
+        <p id="pin_info" class="hint"></p>
+      </div>
+      <div id="zone_fields" hidden>
+        <div class="pair">
+          <label>Minimum count<input id="rule_count_min" type="number" min="0" max="80"></label>
+          <label>Maximum count<input id="rule_count_max" type="number" min="0" max="80"></label>
+        </div>
+      </div>
+      <div id="rule_state">No pending rule changes</div>
+      <button id="apply_rule">Apply rule changes</button>
+      <button id="discard_rule" hidden>Discard rule changes</button>
+      <button id="remove_rule">Remove rule</button>
+    </div>
+    <p id="no_selection" class="hint">Select a rule to edit its filters and placement settings.</p>
+    </details>
+    <details open><summary>Preview</summary>
+    <label>Preview seed<input id="seed" type="number" min="0" value="42"></label>
+    <div id="preview_state">No preview yet</div>
+    <button id="reroll">Reroll preview</button>
+    <label><input id="overlay" type="checkbox"> Show semantic-mask overlay</label>
+    <label><input id="hover" type="checkbox" checked> Show cutout under cursor</label>
+    <div id="preview_details" class="hint"></div>
+    </details>
+    <details open><summary>Save recipe</summary>
+    <button id="save_recipe">Save recipe</button>
+    <button id="download_recipe">Download recipe JSON</button>
+
+    <button id="open_recipe">Open recipe JSON</button>
+    <input id="recipe_file" type="file" accept="application/json,.json" hidden>
+    <button id="new_recipe">New recipe</button>
+    <details><summary>Export current preview</summary><button id="save_preview" disabled>Save current preview and masks</button></details>
+    <p class="hint">Saving a recipe writes rules to the remote output directory. Download JSON to open it later from your local browser. Preview images are separate outputs.</p>
+    </details>
+  </aside>
+  <script>
+    const $ = id => document.getElementById(id);
+    const photo = $('photo'), paint = $('paint'), ghost = $('ghost');
+    const photoCtx = photo.getContext('2d'), paintCtx = paint.getContext('2d'), ghostCtx = ghost.getContext('2d');
+    const colors = {crop:'#ff0000', weed:'#ffff00', exclude:'#0000ff'};
+    let assets, cutouts = [], recipe = null, resolved = null, preview = null;
+    let selected = null, mode = 'stamp_crop', working = false, drawing = false, lastPoint = null;
+    let hoverPoint = null, hoverFrame = 0, imageSerial = 0, batchSerial = 0;
+    let backgroundWidth = 0, backgroundHeight = 0, nextIndex = 0;
+    let savedRevision = null, savedFingerprint = null, paintDirty = false, ruleFormDirty = false, previewStale = false;
+    let undoStack = [], redoStack = [], eligibleSerial = 0;
+    const batchCache = new Map(), regionCache = new Map();
+    function status(message) { $('status').textContent = message; }
+    function isStampMode() { return mode==='stamp_crop' || mode==='stamp_weed'; }
+    function isPaintMode() { return ['crop','weed','exclude','erase'].includes(mode); }
+    function busy(value, message) {
+      working = value;
+      $('loading').hidden = !value;
+      if (message) $('loading_text').textContent = message;
+      for (const id of ['reroll','save_recipe','download_recipe','add_zone','apply_rule','remove_rule','new_recipe','open_recipe','update_zone','discard_paint','clear_paint','new_zone','discard_rule'])
+        $(id).disabled = value;
+      $('save_preview').disabled = value || !resolved || previewStale;
+      updateHistoryButtons();
+    }
+    function updateSaveState() {
+      $('save_state').textContent = paintDirty || ruleFormDirty ? 'Unapplied editor changes' :
+        savedFingerprint === JSON.stringify(recipe) ? 'Saved recipe' : 'Unsaved changes';
+      $('preview_state').textContent = paintDirty || ruleFormDirty ? 'Preview excludes pending editor changes' :
+        preview ? (previewStale ? 'Preview out of date · reroll to update' : 'Preview current') : 'No preview yet';
+      $('paint_state').textContent = paintDirty ? 'Painting pending · apply or discard before switching rules' : 'No pending paint';
+      $('rule_state').textContent = ruleFormDirty ? 'Rule settings pending · apply or discard' : 'No pending rule changes';
+      $('discard_paint').hidden = !paintDirty;
+      $('discard_rule').hidden = !ruleFormDirty;
+      $('update_zone').disabled = working || !paintDirty;
+    }
+    function updateHistoryButtons() {
+      $('undo').disabled = working || !undoStack.length;
+      $('redo').disabled = working || !redoStack.length;
+    }
+    function snapshot() {
+      return {recipe:clone(recipe), selected:selected && {...selected},
+        pixels:paintCtx.getImageData(0,0,512,512), paintDirty, previewStale};
+    }
+    function recordHistory() {
+      if (!recipe || working) return;
+      undoStack.push(snapshot()); if (undoStack.length > 50) undoStack.shift();
+      redoStack = []; updateHistoryButtons();
+    }
+    function restoreSnapshot(state) {
+      recipe=state.recipe; selected=state.selected; paintDirty=state.paintDirty;ruleFormDirty=false;
+      previewStale=true; resolved=null; ++imageSerial;
+      $('recipe_id').value=recipe.recipe_id; $('background').value=recipe.background.id;
+      $('footprint').value=recipe.background.footprint_cm2;
+      $('reuse_limit').value=recipe.max_cutout_uses_per_image;
+      $('revision_text').textContent='Revision '+recipe.revision;
+      renderRules();
+      if(selected)selectRule(selected.kind,selected.index,false);
+      paintCtx.putImageData(state.pixels,0,0);
+      if(!preview || recipe.background.id!==displayedBackground)drawBackground();
+      else drawHover(hoverPoint);
+      updateSaveState(); updateHistoryButtons();
+      $('save_preview').disabled=true;
+    }
+    let displayedBackground = null;
+    function clone(value) { return JSON.parse(JSON.stringify(value)); }
+    function blankRecipe() {
+      return {kind:'recipe', schema_version:2, recipe_id:$('recipe_id').value.trim() || 'soy_trial_01',
+        revision:1, background:{id:$('background').value, footprint_cm2:Number($('footprint').value)},
+        class_map:{background:0,crop:1,weed:2}, compositor_profile:'soil_match_v3',
+        shadow_direction_degrees:135,
+        max_cutout_uses_per_image:Number($('reuse_limit').value), slots:[], zone_groups:[]};
+    }
+    function markEdited(next) {
+      if (working) return;
+      recordHistory();
+      const backgroundChanged=next.background.id!==recipe.background.id;
+      if (savedRevision === recipe.revision && savedFingerprint !== null)
+        next.revision = recipe.revision + 1;
+      recipe = next;
+      resolved = null; previewStale = true;
+      if(backgroundChanged){preview=null;$('preview_details').textContent='';}
+      $('save_preview').disabled = true;
+      $('revision_text').textContent = 'Revision ' + recipe.revision;
+      renderRules();
+      if(backgroundChanged || !preview)drawBackground();
+      else drawHover(hoverPoint);
+      updateSaveState();
+      status('Recipe updated. Reroll to refresh the preview.');
+    }
+    async function post(path, body) {
+      const response = await fetch(path, {method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)});
+      const data = await response.json();
+      if (!response.ok) throw new Error(data.error || 'Request failed');
+      return data;
+    }
+    let backgroundPage = 0, backgroundGridSerial = 0;
+    const backgroundPageSize = 24;
+    async function showBackgroundPage() {
+      if (!assets) return;
+      const serial = ++backgroundGridSerial;
+      const pages = Math.max(1, Math.ceil(assets.background_items.length / backgroundPageSize));
+      backgroundPage = Math.min(backgroundPage, pages - 1);
+      const visible = assets.background_items.slice(backgroundPage * backgroundPageSize,
+        (backgroundPage + 1) * backgroundPageSize);
+      $('background_results').textContent = assets.background_items.length + ' backgrounds';
+      $('background_page').textContent = 'Page ' + (backgroundPage + 1) + ' of ' + pages;
+      $('background_previous').disabled = backgroundPage === 0;
+      $('background_next').disabled = backgroundPage >= pages - 1;
+      const cards = new Map();
+      $('background_grid').replaceChildren();
+      for (const item of visible) {
+        const card = document.createElement('button');
+        card.type = 'button'; card.className = 'background-card';
+        card.classList.toggle('selected', item.id === $('background').value);
+        card.title = item.id; card.setAttribute('aria-label', item.batch + ' ' + item.id);
+        const thumbnail = document.createElement('div');
+        thumbnail.className = 'background-thumb';
+        const image = document.createElement('img');
+        image.alt = '';
+        thumbnail.append(image);
+        const label = document.createElement('span');
+        label.textContent = item.batch + ' · ' + item.id;
+        card.append(thumbnail, label);
+        card.onclick = () => {
+          $('background').value = item.id;
+          if (image.src) $('background_selected_image').src = image.src;
+          $('background_selected_name').textContent = item.batch + ' · ' + item.id;
+          $('background').dispatchEvent(new Event('change'));
+          $('background_picker').close();
+        };
+        cards.set(item.id, image);
+        $('background_grid').append(card);
+      }
+      if (!visible.length) return;
+      try {
+        const data = await post('/api/background_thumbnails', {ids: visible.map(item => item.id)});
+        if (serial !== backgroundGridSerial || !$('background_picker').open) return;
+        for (const item of data.thumbnails) cards.get(item.id).src = item.data_url;
+      } catch (error) {
+        if (serial === backgroundGridSerial) $('background_results').textContent = error.message;
+      }
+    }
+    $('background_picker_button').onclick = () => {
+      if (!assets) return;
+      $('background_picker').showModal();
+      backgroundPage = 0;
+      showBackgroundPage();
+    };
+    $('background_picker_close').onclick = () => $('background_picker').close();
+    $('background_previous').onclick = () => {backgroundPage--; showBackgroundPage();};
+    $('background_next').onclick = () => {backgroundPage++; showBackgroundPage();};
+    function clearGhost() { if (hoverFrame) cancelAnimationFrame(hoverFrame); hoverFrame=0; ghostCtx.clearRect(0,0,ghost.width,ghost.height); }
+    function scheduleHover(point) {
+      hoverPoint = point;
+      if (hoverFrame) return;
+      hoverFrame = requestAnimationFrame(() => {hoverFrame=0; drawHover(hoverPoint);});
+    }
+    function drawHover(point) {
+      ghostCtx.clearRect(0,0,ghost.width,ghost.height);
+      const rule=currentRule();
+      if(rule && selected.kind==='slot') {
+        const x=rule.anchor_xy[0]*ghost.width,y=rule.anchor_xy[1]*ghost.height;
+        ghostCtx.strokeStyle='#ffffff'; ghostCtx.lineWidth=3;
+        ghostCtx.beginPath();ghostCtx.arc(x,y,15,0,Math.PI*2);ghostCtx.stroke();
+        ghostCtx.beginPath();ghostCtx.moveTo(x-22,y);ghostCtx.lineTo(x+22,y);
+        ghostCtx.moveTo(x,y-22);ghostCtx.lineTo(x,y+22);ghostCtx.stroke();
+      }
+      if (point && isPaintMode() && !working) {
+        const scale=ghost.width/paint.width, radius=Number($('brush').value)*scale/2;
+        const color=mode==='erase'?'#ffffff':colors[mode];
+        ghostCtx.save();
+        ghostCtx.beginPath();ghostCtx.arc(point.x*scale,point.y*scale,radius,0,Math.PI*2);
+        ghostCtx.fillStyle=color;ghostCtx.globalAlpha=.18;ghostCtx.fill();
+        ghostCtx.globalAlpha=1;ghostCtx.lineWidth=4;ghostCtx.strokeStyle=mode==='exclude'?'#ffffff':'#111111';ghostCtx.stroke();
+        ghostCtx.lineWidth=2;ghostCtx.strokeStyle=color;
+        if(mode==='erase')ghostCtx.setLineDash([6,4]);
+        ghostCtx.stroke();ghostCtx.restore();
+      }
+      if (!point || !isStampMode() || working || !$('hover').checked || !backgroundWidth || !backgroundHeight) return;
+      const item = cutouts.find(row => row.id === $('cutout').value), thumbnail = $('thumbnail');
+      const footprint = Number($('footprint').value);
+      if (!item || !thumbnail.complete || !thumbnail.naturalWidth || !thumbnail.naturalHeight || footprint <= 0) return;
+      const angle = Number($('rotation').value)*Math.PI/180;
+      const scale = Math.sqrt(item.area_cm2*backgroundWidth*backgroundHeight/
+                              (footprint*thumbnail.naturalWidth*thumbnail.naturalHeight));
+      if (!Number.isFinite(scale)) return;
+      const w=thumbnail.naturalWidth*scale, h=thumbnail.naturalHeight*scale;
+      const px=point.x*backgroundWidth/512, py=point.y*backgroundHeight/512;
+      ghostCtx.save();
+      ghostCtx.setTransform(ghost.width/backgroundWidth,0,0,ghost.height/backgroundHeight,0,0);
+      ghostCtx.translate(px,py); ghostCtx.rotate(-angle); ghostCtx.scale($('flip').checked?-1:1,1);
+      ghostCtx.globalAlpha=.55; ghostCtx.drawImage(thumbnail,-w/2,-h/2,w,h); ghostCtx.restore();
+    }
+    function drawPhoto(url) {
+      const image = new Image(), serial=++imageSerial;
+      image.onload = () => {if (serial===imageSerial) {photoCtx.clearRect(0,0,1024,1024); photoCtx.drawImage(image,0,0,1024,1024);}};
+      image.src=url;
+    }
+    function drawBackground() {
+      if (!$('background').value) return;
+      const image = new Image(), id=$('background').value, serial=++imageSerial;
+      image.onload = () => {if (serial===imageSerial) {
+        backgroundWidth=image.naturalWidth; backgroundHeight=image.naturalHeight;
+        photoCtx.clearRect(0,0,1024,1024); photoCtx.drawImage(image,0,0,1024,1024);
+        displayedBackground=id;
+        $('background_selected_image').src = image.src;
+        const item = assets?.background_items.find(entry => entry.id === id);
+        $('background_selected_name').textContent = (item?.batch || 'Background') + ' · ' + id;
+        scheduleHover(hoverPoint);
+      }};
+      image.onerror=()=>status('Could not load background.');
+      image.src='/api/background?id='+encodeURIComponent(id);
+    }
+    function pointer(event) {const rect=paint.getBoundingClientRect(); return {x:(event.clientX-rect.left)*512/rect.width,y:(event.clientY-rect.top)*512/rect.height};}
+    function stroke(a,b) {
+      paintCtx.lineCap='round'; paintCtx.lineJoin='round'; paintCtx.lineWidth=Number($('brush').value);
+      paintCtx.globalCompositeOperation=mode==='erase'?'destination-out':'source-over';
+      paintCtx.strokeStyle=mode==='erase'?'#000000':colors[mode];
+      paintCtx.beginPath(); paintCtx.moveTo(a.x,a.y); paintCtx.lineTo(b.x,b.y); paintCtx.stroke();
+      paintCtx.globalCompositeOperation='source-over';
+    }
+    function regionFor(cls) {
+      const source=paintCtx.getImageData(0,0,512,512).data;
+      const canvas=document.createElement('canvas'); canvas.width=512; canvas.height=512;
+      const ctx=canvas.getContext('2d'), output=ctx.createImageData(512,512);
+      let painted=false, excludedPaint=false;
+      for(let i=0;i<source.length;i+=4) if(source[i+3]>127 && source[i+2]>180 && source[i]<100) excludedPaint=true;
+      for(let i=0;i<source.length;i+=4) if(source[i+3]>127 &&
+        (cls==='crop'?source[i]>180 && source[i+1]<100:source[i]>180 && source[i+1]>180)) painted=true;
+      if(!painted && !excludedPaint) return null;
+      for(let i=0;i<source.length;i+=4) {
+        const excluded=source[i+3]>127 && source[i+2]>180 && source[i]<100;
+        const matching=source[i+3]>127 &&
+          (cls==='crop'?source[i]>180 && source[i+1]<100:source[i]>180 && source[i+1]>180);
+        if(!excluded && (painted?matching:true)) output.data[i+3]=255;
+      }
+      ctx.putImageData(output,0,0);
+      return canvas.toDataURL('image/png');
+    }
+    function showRegion(rule) {
+      paintCtx.clearRect(0,0,512,512);
+      if (!rule?.region) return;
+      const image=new Image();
+      image.onload=()=>{
+        if (paintDirty || !selected || selected.kind!=='zone_group' || recipe.zone_groups[selected.index]!==rule) return;
+        const temp=document.createElement('canvas'); temp.width=512;temp.height=512;
+        const ctx=temp.getContext('2d');ctx.drawImage(image,0,0);
+        const pixels=ctx.getImageData(0,0,512,512);
+        for(let i=0;i<pixels.data.length;i+=4) if(pixels.data[i+3]>127) {
+          pixels.data[i]=255;pixels.data[i+1]=rule.class==='crop'?0:255;
+          pixels.data[i+2]=0;pixels.data[i+3]=255;
+        }
+        paintCtx.putImageData(pixels,0,0);
+      };
+      image.src=rule.region;
+    }
+    function ruleList() {return [...recipe.slots.map((rule,index)=>({kind:'slot',index,rule})),
+                           ...recipe.zone_groups.map((rule,index)=>({kind:'zone_group',index,rule}))];}
+    function currentRule() {return selected ? recipe[selected.kind==='slot'?'slots':'zone_groups'][selected.index] : null;}
+    function renderRules() {
+      $('rules').replaceChildren();
+      for(const entry of ruleList()) {
+        const li=document.createElement('li'), button=document.createElement('button');
+        const selector=entry.rule.selector;
+        const species=selector.species.length?selector.species.join(', '):'all '+entry.rule.class;
+        const area=selector.bbox_area_cm2.map(v=>Number(v).toLocaleString()).join('–');
+        button.textContent=entry.rule.id+' · '+entry.rule.class+' '+(entry.kind==='slot'?'slot':'zone '+entry.rule.count.join('–'))+
+          ' · '+species+' · '+area+' cm²';
+        button.classList.toggle('active',selected?.kind===entry.kind && selected.index===entry.index);
+        button.onclick=()=>selectRule(entry.kind,entry.index);
+        li.append(button); $('rules').append(li);
+      }
+      $('rule_editor').hidden=!currentRule();
+      $('no_selection').hidden=!!currentRule();
+      if(!currentRule())$('update_zone').hidden=true;
+      $('zone_class').disabled=selected?.kind==='zone_group';
+      drawHover(hoverPoint);
+    }
+    function selectRule(kind,index,loadPaint=true) {
+      if (paintDirty || ruleFormDirty) {
+        status('Apply or discard pending editor changes before switching rules.');return;
+      }
+      selected={kind,index}; const rule=currentRule();
+      ruleFormDirty=false;updateSaveState();
+      $('inspector_section').open=true;
+      renderRules(); $('selected_title').textContent=(kind==='slot'?'Slot':'Zone')+' · '+rule.class;
+      $('rule_id').value=rule.id; $('rule_batches').value=rule.selector.batches.join(', ');
+      $('rule_species').value=rule.selector.species.join(', ');
+      $('rule_area_min').value=rule.selector.bbox_area_cm2[0]; $('rule_area_max').value=rule.selector.bbox_area_cm2[1];
+      $('rule_validated').checked=rule.selector.validated_only;
+      $('rule_rotation').value=rule.rotation_degrees.center; $('rule_rotation_jitter').value=rule.rotation_degrees.jitter;
+      $('rule_scale_min').value=rule.scale_multiplier[0]; $('rule_scale_max').value=rule.scale_multiplier[1];
+      $('rule_overlap').value=rule.max_bbox_overlap;
+      $('slot_fields').hidden=kind!=='slot'; $('zone_fields').hidden=kind!=='zone_group';
+      $('update_zone').hidden=kind!=='zone_group';
+      if(kind==='slot') {
+        $('rule_jitter').value=rule.position_jitter_xy[0]; $('rule_pin').checked=!!rule.pinned_cutout_id;
+        $('pin_info').textContent=rule.pinned_cutout_id?'Pinned: '+rule.pinned_cutout_id:'Replaceable slot';
+        if(loadPaint)paintCtx.clearRect(0,0,512,512);
+      } else {
+        $('zone_class').value=rule.class;
+        if(mode==='crop'||mode==='weed'){
+          mode=rule.class;
+          for(const button of document.querySelectorAll('.mode'))
+            button.classList.toggle('active',button.dataset.mode===mode);
+        }
+        $('rule_count_min').value=rule.count[0]; $('rule_count_max').value=rule.count[1];
+        if(loadPaint)showRegion(rule);
+      }
+      updateEligibleCount();
+    }
+    async function updateEligibleCount() {
+      const rule=currentRule(), serial=++eligibleSerial;
+      if(!rule)return;
+      const batches=$('rule_batches').value.split(',').map(v=>v.trim()).filter(Boolean);
+      const species=$('rule_species').value.split(',').map(v=>v.trim().toLowerCase()).filter(Boolean);
+      const low=Number($('rule_area_min').value), high=Number($('rule_area_max').value);
+      $('eligible_count').textContent='Eligible cutouts: checking…';
+      try {
+        let count=0;
+        for(const batch of batches) {
+          if(!batchCache.has(batch))batchCache.set(batch,fetch('/api/cutouts?batch='+encodeURIComponent(batch)+
+            '&include_unvalidated=true').then(async response=>{
+              if(!response.ok)throw new Error('Could not load '+batch);
+              return (await response.json()).cutouts;
+            }).catch(error=>{batchCache.delete(batch);throw error;}));
+          const rows=await batchCache.get(batch);
+          if(serial!==eligibleSerial)return;
+          count+=rows.filter(item=>item.label===(rule.class==='crop'?1:2) &&
+            (!species.length || species.includes(item.species.toLowerCase())) &&
+            item.area_cm2>=low && item.area_cm2<=high &&
+            (!$('rule_validated').checked || item.validated)).length;
+        }
+        if(serial===eligibleSerial)$('eligible_count').textContent='Eligible cutouts: '+count+
+          (count===0?' · adjust filters before previewing':'');
+      }catch(error){if(serial===eligibleSerial)$('eligible_count').textContent='Eligible cutouts: unavailable ('+error.message+')';}
+    }
+    function regionPixels(region) {
+      if(!regionCache.has(region))regionCache.set(region,new Promise((resolve,reject)=>{
+        const image=new Image();
+        image.onload=()=>{
+          const canvas=document.createElement('canvas');canvas.width=512;canvas.height=512;
+          const ctx=canvas.getContext('2d');ctx.drawImage(image,0,0,512,512);
+          resolve(ctx.getImageData(0,0,512,512).data);
+        };
+        image.onerror=()=>reject(new Error('Could not read zone painting'));
+        image.src=region;
+      }));
+      return regionCache.get(region);
+    }
+    async function selectAt(point) {
+      if(paintDirty || ruleFormDirty){status('Apply or discard pending editor changes before switching rules.');return;}
+      for(let index=recipe.slots.length-1;index>=0;index--){
+        const slot=recipe.slots[index],dx=point.x-slot.anchor_xy[0]*512,dy=point.y-slot.anchor_xy[1]*512;
+        if(dx*dx+dy*dy<=18*18){selectRule('slot',index);return;}
+      }
+      for(let index=recipe.zone_groups.length-1;index>=0;index--){
+        const zone=recipe.zone_groups[index];
+        if(!zone.region)continue;
+        try{
+          const pixels=await regionPixels(zone.region);
+          const x=Math.max(0,Math.min(511,Math.floor(point.x))),y=Math.max(0,Math.min(511,Math.floor(point.y)));
+          if(pixels[(y*512+x)*4+3]>127){selectRule('zone_group',index);return;}
+        }catch(error){status(error.message);return;}
+      }
+      selected=null;paintCtx.clearRect(0,0,512,512);renderRules();status('No rule at this point.');
+    }
+    function uniqueId(prefix) {
+      const used=new Set(ruleList().map(entry=>entry.rule.id)); let n=1;
+      while(used.has(prefix+'_'+String(n).padStart(2,'0'))) n++;
+      return prefix+'_'+String(n).padStart(2,'0');
+    }
+    async function addSlot(point) {
+      if(working || !recipe || !$('batch').value) {status('Select a batch first.');return;}
+      if(ruleFormDirty){status('Apply or discard rule settings before stamping.');return;}
+      const item=cutouts.find(row=>row.id===$('cutout').value);
+      if(!item) {status('Select an available example cutout.');return;}
+      if((mode==='stamp_crop'?1:2)!==item.label){status('Select an example matching the stamp class.');return;}
+      if(ruleList().length>=80) {status('The scene limit is 80 rules.');return;}
+      const next=clone(recipe), cls=item.label===1?'crop':'weed';
+      next.slots.push({id:uniqueId(cls+'_slot'),class:cls,
+        anchor_xy:[Math.max(0,Math.min(1,point.x/512)),Math.max(0,Math.min(1,point.y/512))],
+        position_jitter_xy:[0.02,0.02],rotation_degrees:{center:Number($('rotation').value),jitter:8},
+        selector:{batches:[$('batch').value],species:[item.species],
+          bbox_area_cm2:[Math.max(0,Number((item.area_cm2*.5).toFixed(4))),Number((item.area_cm2*1.5).toFixed(4))],
+          validated_only:false},scale_multiplier:[.9,1.1],max_bbox_overlap:1,
+        pinned_cutout_id:null,flip_horizontal:$('flip').checked});
+      markEdited(next); selectRule('slot',next.slots.length-1); await reroll();
+    }
+    async function reroll() {
+      if(working || !recipe) return;
+      if(paintDirty || ruleFormDirty){status('Apply or discard pending editor changes before previewing.');return;}
+      if(!ruleList().length) {status('Add a slot or zone rule first.');return;}
+      const index=nextIndex++;
+      busy(true,'Resolving recipe and rendering preview…'); status('Selecting cutouts and rendering preview…');
+      try {
+        const data=await post('/api/resolve',{recipe,seed:Number($('seed').value),sample_index:index});
+        resolved=data.resolved_scene;preview={image:data.image,overlay:data.overlay};
+        previewStale=false;displayedBackground=recipe.background.id;
+        drawPhoto($('overlay').checked?preview.overlay:preview.image);
+        const names=resolved.placements.map(p=>p.rule_id+': '+p.cutout_id.split('/').pop());
+        $('preview_details').textContent='Sample '+index+' · '+data.stats.crop_instances+' crop, '+
+          data.stats.weed_instances+' weed.\n'+names.join('\n');
+        updateSaveState();
+        status('Preview '+index+' ready.');
+      } catch(error) {resolved=null;previewStale=true;updateSaveState();status(error.message);}
+      finally {busy(false);}
+    }
+    async function loadCutouts() {
+      const serial=++batchSerial,batch=$('batch').value;
+      cutouts=[];$('cutout').replaceChildren();$('thumbnail').removeAttribute('src');
+      if(!batch) {status('Select a batch to choose example cutouts.');return;}
+      status('Loading cutouts from '+batch+'…');
+      try {
+        const response=await fetch('/api/cutouts?batch='+encodeURIComponent(batch)+'&include_unvalidated=true');
+        if(!response.ok) throw new Error('Could not load cutouts');
+        const data=await response.json(); if(serial!==batchSerial)return;
+        cutouts=data.cutouts; filterCutouts(); status('Loaded '+cutouts.length+' example cutouts.');
+      } catch(error) {if(serial===batchSerial) status(error.message);}
+    }
+    function filterCutouts() {
+      const previous=$('cutout').value, query=$('cutout_search').value.trim().toLowerCase();
+      const filtered=cutouts.filter(item=>(!isStampMode() || item.label===(mode==='stamp_crop'?1:2)) &&
+        (!query || item.species.includes(query) || item.id.toLowerCase().includes(query)));
+      $('cutout').replaceChildren();
+      for(const item of filtered) $('cutout').add(new Option(item.species+' · '+item.area_cm2.toFixed(2)+' cm² · '+item.id.split('/').pop(),item.id));
+      if(filtered.some(item=>item.id===previous)) $('cutout').value=previous;
+      $('cutout').disabled=!filtered.length; updateThumbnail();
+    }
+    function updateThumbnail() {
+      clearGhost(); const item=cutouts.find(row=>row.id===$('cutout').value);
+      if(!item) {$('thumbnail').removeAttribute('src');$('cutout_info').textContent='No matching cutout.';return;}
+      $('thumbnail').onload=()=>scheduleHover(hoverPoint);
+      $('thumbnail').onerror=()=>clearGhost();
+      $('thumbnail').src='/api/cutout_thumbnail?id='+encodeURIComponent(item.id);
+      $('cutout_info').textContent=(item.label===1?'Crop':'Weed')+' · '+item.species+' · '+
+        (item.validated?'validated':'unvalidated');
+    }
+    paint.addEventListener('pointerdown',event=>{
+      if(working)return;
+      const point=pointer(event);
+      if(mode==='select'){selectAt(point);return;}
+      if(isStampMode()) {if(paintDirty){status('Apply or discard painting before stamping.');return;}
+        clearGhost();addSlot(point);return;}
+      if(ruleFormDirty){status('Apply or discard rule settings before painting.');return;}
+      recordHistory();drawing=true;paint.setPointerCapture(event.pointerId);lastPoint=point;
+      scheduleHover(point);stroke(point,point);paintDirty=true;updateSaveState();
+    });
+    paint.addEventListener('pointermove',event=>{
+      const point=pointer(event);
+      if(isStampMode() || isPaintMode())scheduleHover(point);
+      if(drawing && isPaintMode()){stroke(lastPoint,point);lastPoint=point;}
+    });
+    paint.addEventListener('pointerenter',event=>{if(isStampMode() || isPaintMode())scheduleHover(pointer(event));});
+    paint.addEventListener('pointerleave',()=>{hoverPoint=null;drawHover(null);});
+    paint.addEventListener('pointerup',()=>drawing=false);
+    paint.addEventListener('pointercancel',()=>drawing=false);
+    paint.addEventListener('wheel',event=>{
+      if(!event.shiftKey || !isStampMode() || working || !event.deltaY)return;
+      event.preventDefault();$('rotation').value=(Number($('rotation').value)+(event.deltaY>0?5:-5)+360)%360;
+      $('rotation').dispatchEvent(new Event('input'));scheduleHover(pointer(event));
+    },{passive:false});
+    for(const button of document.querySelectorAll('.mode'))button.onclick=()=>{
+      const nextMode=button.dataset.mode;
+      if(selected?.kind==='zone_group' && (nextMode==='crop'||nextMode==='weed') &&
+         nextMode!==currentRule().class){
+        status('Use New zone draft to paint a different class.');return;
+      }
+      mode=nextMode;clearGhost();
+      if(mode==='crop'||mode==='weed')$('zone_class').value=mode;
+      for(const other of document.querySelectorAll('.mode'))other.classList.toggle('active',other===button);
+      filterCutouts();drawHover(hoverPoint);
+    };
+    $('rotation').oninput=()=>{$('rotation_value').textContent=$('rotation').value+'°';scheduleHover(hoverPoint);};
+    $('flip').onchange=()=>scheduleHover(hoverPoint);$('hover').onchange=()=>scheduleHover(hoverPoint);
+    $('overlay').onchange=()=>{if(preview)drawPhoto($('overlay').checked?preview.overlay:preview.image);};
+    $('footprint').onchange=()=>{if(recipe){const next=clone(recipe);next.background.footprint_cm2=Number($('footprint').value);markEdited(next);}};
+    $('reuse_limit').onchange=()=>{if(recipe){const next=clone(recipe);next.max_cutout_uses_per_image=Number($('reuse_limit').value);markEdited(next);}};
+    $('background').onchange=()=>{if(recipe){const next=clone(recipe);next.background.id=$('background').value;markEdited(next);}};
+    $('recipe_id').onchange=()=>{if(recipe){const next=clone(recipe);next.recipe_id=$('recipe_id').value.trim();markEdited(next);}};
+    $('batch').onchange=loadCutouts;$('cutout_search').oninput=filterCutouts;$('cutout').onchange=updateThumbnail;
+    $('brush').oninput=()=>{$('brush_value').textContent=$('brush').value;scheduleHover(hoverPoint);};
+    for(const input of $('rule_editor').querySelectorAll('input'))
+      input.addEventListener('input',()=>{ruleFormDirty=true;updateSaveState();});
+    for(const id of ['rule_batches','rule_species','rule_area_min','rule_area_max','rule_validated'])
+      $(id).addEventListener('input',updateEligibleCount);
+    $('discard_rule').onclick=()=>{if(selected){ruleFormDirty=false;selectRule(selected.kind,selected.index);updateSaveState();}};
+    $('new_zone').onclick=()=>{if(working)return;
+      if(paintDirty || ruleFormDirty){status('Apply or discard pending editor changes before starting a zone.');return;}
+      selected=null;paintCtx.clearRect(0,0,512,512);renderRules();
+      status('New zone draft. Paint a region, then choose Add zone rule.');};
+    $('clear_paint').onclick=()=>{if(working)return;
+      if(ruleFormDirty){status('Apply or discard rule settings before clearing painting.');return;}
+      recordHistory();paintCtx.clearRect(0,0,512,512);
+      paintDirty=true;updateSaveState();};
+    $('discard_paint').onclick=()=>{if(working)return;recordHistory();paintDirty=false;
+      showRegion(selected?.kind==='zone_group'?currentRule():null);updateSaveState();};
+    $('undo').onclick=()=>{if(!undoStack.length||working)return;redoStack.push(snapshot());restoreSnapshot(undoStack.pop());};
+    $('redo').onclick=()=>{if(!redoStack.length||working)return;undoStack.push(snapshot());restoreSnapshot(redoStack.pop());};
+    window.addEventListener('keydown',event=>{
+      if(!(event.ctrlKey||event.metaKey)||working)return;
+      if(['INPUT','TEXTAREA','SELECT'].includes(event.target.tagName))return;
+      const key=event.key.toLowerCase();
+      if(key==='z' && !event.shiftKey){event.preventDefault();$('undo').click();}
+      else if((key==='z' && event.shiftKey)||key==='y'){event.preventDefault();$('redo').click();}
+    });
+    $('add_zone').onclick=async()=>{
+      if(working||!recipe||!$('batch').value){status('Select an example batch first.');return;}
+      if(ruleFormDirty){status('Apply or discard rule settings before adding a zone.');return;}
+      if(selected?.kind==='zone_group'){status('Use Apply zone painting for this zone, or New zone draft to add another.');return;}
+      const cls=$('zone_class').value,next=clone(recipe), low=Number($('zone_min').value), high=Number($('zone_max').value);
+      next.zone_groups.push({id:uniqueId(cls+'_zone'),class:cls,count:[low,high],region:regionFor(cls),
+        selector:{batches:[$('batch').value],species:cls==='crop'?['soybean']:[],
+          bbox_area_cm2:cls==='crop'?[1,500]:[1,100],validated_only:false},
+        rotation_degrees:{center:0,jitter:25},scale_multiplier:[.9,1.1],max_bbox_overlap:.25});
+      markEdited(next);paintDirty=false;paintCtx.clearRect(0,0,512,512);
+      selectRule('zone_group',next.zone_groups.length-1);updateSaveState();await reroll();
+    };
+    $('update_zone').onclick=()=>{
+      if(working||selected?.kind!=='zone_group'||!paintDirty)return;
+      const next=clone(recipe);next.zone_groups[selected.index].region=regionFor(next.zone_groups[selected.index].class);
+      markEdited(next);paintDirty=false;selectRule('zone_group',selected.index);updateSaveState();
+    };
+    $('apply_rule').onclick=()=>{
+      if(working||!selected)return;
+      if(paintDirty){status('Apply or discard zone painting before changing rule settings.');return;}
+      const next=clone(recipe), rule=next[selected.kind==='slot'?'slots':'zone_groups'][selected.index];
+      rule.id=$('rule_id').value.trim();
+      rule.selector.batches=$('rule_batches').value.split(',').map(v=>v.trim()).filter(Boolean);
+      rule.selector.species=$('rule_species').value.split(',').map(v=>v.trim().toLowerCase()).filter(Boolean);
+      rule.selector.bbox_area_cm2=[Number($('rule_area_min').value),Number($('rule_area_max').value)];
+      rule.selector.validated_only=$('rule_validated').checked;
+      rule.rotation_degrees={center:Number($('rule_rotation').value),jitter:Number($('rule_rotation_jitter').value)};
+      rule.scale_multiplier=[Number($('rule_scale_min').value),Number($('rule_scale_max').value)];
+      rule.max_bbox_overlap=Number($('rule_overlap').value);
+      if(selected.kind==='slot'){
+        const jitter=Number($('rule_jitter').value);rule.position_jitter_xy=[jitter,jitter];
+        if($('rule_pin').checked){
+          const chosen=cutouts.find(item=>item.id===$('cutout').value);
+          if(!chosen){status('Select a cutout to pin.');return;}
+          if((rule.class==='crop'?1:2)!==chosen.label){status('Pinned cutout must match the rule class.');return;}
+          rule.pinned_cutout_id=chosen.id;
+          if(!rule.selector.batches.includes($('batch').value))rule.selector.batches.push($('batch').value);
+          if(rule.selector.species.length && !rule.selector.species.includes(chosen.species))rule.selector.species.push(chosen.species);
+          rule.selector.bbox_area_cm2[0]=Math.min(rule.selector.bbox_area_cm2[0],chosen.area_cm2);
+          rule.selector.bbox_area_cm2[1]=Math.max(rule.selector.bbox_area_cm2[1],chosen.area_cm2+.0001);
+        }else rule.pinned_cutout_id=null;
+      }else rule.count=[Number($('rule_count_min').value),Number($('rule_count_max').value)];
+      markEdited(next);ruleFormDirty=false;selectRule(selected.kind,selected.index);
+    };
+    $('remove_rule').onclick=()=>{
+      if(working||!selected)return;
+      if(paintDirty || ruleFormDirty){status('Apply or discard pending editor changes before removing a rule.');return;}
+      const next=clone(recipe);next[selected.kind==='slot'?'slots':'zone_groups'].splice(selected.index,1);
+      selected=null;paintCtx.clearRect(0,0,512,512);$('update_zone').hidden=true;markEdited(next);
+    };
+    $('reroll').onclick=reroll;
+    $('save_recipe').onclick=async()=>{
+      if(working||!recipe)return;
+      if(paintDirty || ruleFormDirty){status('Apply or discard pending editor changes before saving the recipe.');return;}
+      busy(true,'Saving recipe…');
+      try{const data=await post('/api/save_recipe',{recipe});
+        savedRevision=recipe.revision;savedFingerprint=JSON.stringify(recipe);
+        updateSaveState();status('Saved recipe: '+data.path+'\nDownload JSON to keep a local copy.');
+      }catch(error){status(error.message);}finally{busy(false);}
+    };
+    $('download_recipe').onclick=()=>{
+      if(!recipe)return;
+      if(paintDirty || ruleFormDirty){status('Apply or discard pending editor changes before downloading the recipe.');return;}
+      const blob=new Blob([JSON.stringify(recipe,null,2)+'\n'],{type:'application/json'});
+      const url=URL.createObjectURL(blob),link=document.createElement('a');
+      link.href=url;link.download=recipe.recipe_id+'_revision_'+recipe.revision+'.json';link.click();
+      setTimeout(()=>URL.revokeObjectURL(url),1000);
+    };
+    $('save_preview').onclick=async()=>{
+      if(working||!resolved)return;
+      busy(true,'Saving preview and masks…');
+      try{const data=await post('/api/save',{recipe:resolved});status('Saved preview: '+data.directory);}
+      catch(error){status(error.message);}finally{busy(false);}
+    };
+    $('open_recipe').onclick=()=>{if(paintDirty || ruleFormDirty){status('Apply or discard pending editor changes before opening another recipe.');return;}
+      $('recipe_file').click();};
+    $('recipe_file').onchange=async event=>{
+      const file=event.target.files[0];if(!file||working)return;
+      busy(true,'Opening recipe…');
+      try{
+        const candidate=JSON.parse(await file.text());
+        const data=await post('/api/validate_recipe',{recipe:candidate});
+        const opened=data.recipe, upgraded=opened.compositor_profile==='soil_match_v2';
+        recipe=upgraded ? {...opened, compositor_profile:'soil_match_v3', revision:opened.revision+1} : opened;
+        selected=null;resolved=null;preview=null;previewStale=false;
+        paintDirty=false;ruleFormDirty=false;nextIndex=0;undoStack=[];redoStack=[];updateHistoryButtons();
+        $('preview_details').textContent='';
+        savedRevision=opened.revision;savedFingerprint=JSON.stringify(opened);
+        $('recipe_id').value=recipe.recipe_id;$('background').value=recipe.background.id;
+        $('footprint').value=recipe.background.footprint_cm2;
+        $('reuse_limit').value=recipe.max_cutout_uses_per_image;
+        $('revision_text').textContent='Revision '+recipe.revision;
+        $('save_preview').disabled=true;paintCtx.clearRect(0,0,512,512);renderRules();drawBackground();
+        if(recipe.zone_groups.length)selectRule('zone_group',0);
+        updateSaveState();status(upgraded ? 'Recipe opened with new exposure and clarity matching. Save to create revision '+recipe.revision+'.' : 'Recipe opened. Select a rule or reroll the preview.');
+      }catch(error){status(error.message);}finally{busy(false);event.target.value='';}
+    };
+    $('new_recipe').onclick=()=>{
+      if(working)return;
+      if(paintDirty || ruleFormDirty){status('Apply or discard pending editor changes before starting a new recipe.');return;}
+      recipe=blankRecipe();selected=null;resolved=null;preview=null;previewStale=false;nextIndex=0;
+      savedRevision=null;savedFingerprint=null;undoStack=[];redoStack=[];updateHistoryButtons();
+      $('preview_details').textContent='';paintCtx.clearRect(0,0,512,512);
+      $('revision_text').textContent='Revision 1';renderRules();drawBackground();updateSaveState();status('New recipe. Select an example cutout and click the image.');
+    };
+    (async()=>{
+      try{
+        assets=await (await fetch('/api/assets')).json();
+        for(const name of assets.backgrounds)$('background').add(new Option(name,name));
+        const batches=Object.entries(assets.batches).sort((a,b)=>
+          a[0].split('_')[0].localeCompare(b[0].split('_')[0]) || b[0].localeCompare(a[0]));
+        for(const [name,counts] of batches)$('batch').add(new Option(name+' ('+counts.crop+' crop, '+counts.weed+' weed records)',name));
+        $('footprint').value=assets.default_background_fov_cm2;
+        recipe=blankRecipe();renderRules();drawBackground();updateSaveState();
+        status('Select a batch, choose an example cutout, and click the image to add a slot.');
+      }catch(error){status('Could not load assets: '+error.message);}
+    })();
+  </script>
+</body>
+</html>
