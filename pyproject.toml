@@ -1,0 +1,24 @@
+[project]
+name = "semif-synthetic-pipeline"
+version = "0.1.0"
+description = "Synthetic image pipeline and Streamlit scene generator for AgIR cutouts"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "albumentations>=2.0.8,<3",
+    "hydra-core>=1.3.7,<2",
+    "matplotlib>=3.11,<4",
+    "numpy>=2.0,<3",
+    "omegaconf>=2.3,<3",
+    "opencv-python-headless>=4.10,<6",
+    "pandas>=2.2,<4",
+    "pillow>=10,<14",
+    "pymongo>=4,<5",
+    "pyyaml>=6,<7",
+    "reportlab>=4,<6",
+    "seaborn>=0.13,<1",
+    "streamlit>=1.37,<2",
+    "tqdm>=4.66,<5",
+]
+
+[tool.uv]
+package = false
