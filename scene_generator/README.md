@@ -23,7 +23,15 @@ The AgIR database and source cutout files are read only. The app saves recipes, 
 
 ## Configure data paths
 
-The default paths are in `src/scene_generation/config.py`. Set these environment variables before starting the app to use other locations:
+Copy the example config and set its five paths before starting the app:
+
+```bash
+cp scene_generator/config.example.yaml scene_generator/config.yaml
+```
+
+`scene_generator/config.yaml` is ignored by Git. Relative paths in it are resolved from the config file's directory. Restart the app after changing it. To use a config elsewhere, set `SEMIF_SCENE_CONFIG` to its path; a relative `SEMIF_SCENE_CONFIG` path is resolved from the repository root.
+
+The existing environment variables can override individual paths in the YAML file:
 
 | Variable | Location |
 | --- | --- |
@@ -33,7 +41,7 @@ The default paths are in `src/scene_generation/config.py`. Set these environment
 | `SEMIF_SCENE_ADDITIONAL_BACKGROUND_SOURCE` | Source images for optional background preparation |
 | `SEMIF_SCENE_OUTPUT_ROOT` | Saved recipes, snapshots, and scenes |
 
-To exclude a specific cutout from future recipes and dataset builds, add its `batch_id/cutout_id` to `EXCLUDED_CUTOUT_IDS` in `src/scene_generation/config.py` and restart the app. Existing scene records can still resolve their original cutout.
+Set `crop_names`, `excluded_cutout_ids`, and `default_background_fov_cm2` in the YAML file. To exclude a cutout from future recipes and dataset builds, add its `batch_id/cutout_id` under `excluded_cutout_ids` and restart the app. Existing scene records can still resolve their original cutout.
 
 ## Create a recipe
 

@@ -1,0 +1,14 @@
+# Copy this file to config.yaml and replace these paths with your own.
+# Relative paths are resolved from the directory containing this file.
+paths:
+  cutout_db: ""
+  cutout_root: ""
+  background_root: ""
+  additional_background_source: ""
+  output_root: ""
+
+crop_names:
+  - soybean
+excluded_cutout_ids:
+  - NC_2023-07-11/NC_1689084039_1
+default_background_fov_cm2: 7500

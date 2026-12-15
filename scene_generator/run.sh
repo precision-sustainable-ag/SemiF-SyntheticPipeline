@@ -25,5 +25,12 @@ if ! "$python_bin" -c 'import streamlit' >/dev/null 2>&1; then
 fi
 
 cd "$repo_root"
+"$python_bin" - <<'PYTHON'
+import sys
+try:
+    from src.scene_generation import config
+except (OSError, ValueError) as exc:
+    sys.exit(f"Scene generator configuration error: {exc}")
+PYTHON
 exec "$python_bin" -m streamlit run scene_generator/streamlit_app.py \
   --server.address 127.0.0.1 --server.port "$port"

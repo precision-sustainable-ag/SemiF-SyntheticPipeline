@@ -26,8 +26,11 @@ import streamlit
 import yaml
 
 import main
-import src.scene_generation.engine
-import scene_generator.streamlit_app
 PYTHON
 
-printf 'Setup complete. Run ./scene_generator/run.sh for the scene generator or ./.venv/bin/python main.py for the pipeline.\n'
+if [[ -n "${SEMIF_SCENE_CONFIG:-}" || -f "$repo_root/scene_generator/config.yaml" ]]; then
+  "$repo_root/.venv/bin/python" -c 'import src.scene_generation.engine; import scene_generator.streamlit_app'
+fi
+
+printf 'Setup complete. Copy scene_generator/config.example.yaml to scene_generator/config.yaml and set your data paths before running ./scene_generator/run.sh.\n'
+printf 'Run ./.venv/bin/python main.py for the pipeline.\n'
