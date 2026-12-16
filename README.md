@@ -16,34 +16,22 @@ SemiF-SyntheticPipeline is a Python-based pipeline for generating synthetic imag
 ## Installation and Setup
 
 ### Prerequisites
-- **Python**: Ensure Python (>=3.11) is installed.
-- **Conda** (recommended): Used for environment management.
 
-### Install Conda
-1. Download Miniconda from [Miniconda website](https://docs.anaconda.com/free/miniconda/).
-2. Follow installation instructions for your OS.
-3. Verify installation by running:
-   ```bash
-   conda list
-   ```
+Install [uv](https://docs.astral.sh/uv/getting-started/installation/). The setup script uses uv to install Python 3.12 and the dependencies locked in `uv.lock`.
 
 ### Set Up Environment
-1. Clone the repository:
+
+1. Clone the repository and run the setup script:
    ```bash
    git clone https://github.com/your-repo/SemiF-SyntheticPipeline.git
    cd SemiF-SyntheticPipeline
+   ./scripts/setup.sh
    ```
-2. Create and activate the environment:
-   ```bash
-   conda env create -f environment.yml
-   conda activate <env_name>
-   ```
-3. **Download the Database Locally**
-   The pipeline relies on an SQLite database. You need to download it using the provided `copy_db.sh` script run from the repo root:
-   ```bash
-   bash copy_db.sh
-   ```
-   Ensure the database is placed in the correct directory as specified in the configuration files.
+   The script creates or updates `.venv` in the repository root. Run it again after pulling dependency changes. Activate the environment with `source .venv/bin/activate`, or run commands through `./.venv/bin/python` without activating it. The scene generator starts with `./scene_generator/run.sh`.
+2. **Make the data available**
+   The pipeline relies on an SQLite database and source images. Configure their paths for your machine. If you need the database copy script, run `bash scripts/copy_db.sh` from the repo root and check its source and destination paths first.
+
+Model training has separate PyTorch requirements in `training/segmentor/requirements.txt`; the setup script installs the synthetic pipeline and scene generator.
 
 ## Configuration
 
@@ -54,7 +42,7 @@ The `paths=lightning` preset points to the mounted AgIR DB, cutouts, and
 background JPEGs. Run from the repository root, for example:
 
 ```bash
-python main.py paths=lightning cutout_source=agir_db \
+./.venv/bin/python main.py paths=lightning cutout_source=agir_db \
   'cutout_filters.category.common_name=["white clover"]' \
   cutout_filters.total_images=2 \
   cutout_filters.cuts_n_image.min=10 \
@@ -208,7 +196,7 @@ Generates synthetic images by overlaying cutouts onto backgrounds.
 ## Running the Pipeline
 To execute all tasks:
 ```bash
-python main.py
+./.venv/bin/python main.py
 ```
 
 ## License

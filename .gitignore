@@ -4,6 +4,7 @@
 #--------- Project Ignore ---------
 
 projects
+.venv/
 # Log files
 *.log
 
