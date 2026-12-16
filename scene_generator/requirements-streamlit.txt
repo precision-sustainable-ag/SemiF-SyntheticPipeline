@@ -1,0 +1,2 @@
+# Frontend only; the catalog, resolver, renderer, and AgIR DB are unchanged.
+streamlit>=1.37,<2
