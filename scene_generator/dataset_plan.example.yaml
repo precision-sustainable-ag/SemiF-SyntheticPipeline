@@ -1,0 +1,23 @@
+dataset_id: soybean_v1
+output_dir: /path/to/scene-output/datasets/soybean_v1
+seed: 42
+split_fractions: {train: 0.7, val: 0.15, test: 0.15}
+min_source_groups_per_rule: 2
+weed_species:
+  - goosegrass
+  - purple nutsedge
+  - palmer amaranth
+  - texas millet
+  - common ragweed
+  - large crabgrass
+  - sicklepod
+  - cocklebur
+recipes:
+  - {path: /path/to/scene-output/recipes/soy_trial_01/revision_2.json, train: 100, val: 15, test: 15}
+  - {path: /path/to/scene-output/recipes/soy_trial_02/revision_2.json, train: 100, val: 15, test: 15}
+  - {path: /path/to/scene-output/recipes/soy_trial_03/revision_2.json, train: 100, val: 15, test: 15}
+  - {path: /path/to/scene-output/recipes/soy_trial_04/revision_2.json, train: 100, val: 15, test: 15}
+  - {path: /path/to/scene-output/recipes/soy_trial_05/revision_2.json, train: 100, val: 15, test: 15}
+  - {path: /path/to/scene-output/recipes/soy_trial_06/revision_2.json, train: 100, val: 15, test: 15}
+  - {path: /path/to/scene-output/recipes/soy_trial_07/revision_2.json, train: 100, val: 15, test: 15}
+  - {path: /path/to/scene-output/recipes/soy_trial_08/revision_2.json, train: 100, val: 15, test: 15}

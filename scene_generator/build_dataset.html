@@ -1,0 +1,562 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Build Dataset</title>
+  <style>
+    :root { font-family: monospace; color: #ddd; background: #171717; color-scheme: dark; }
+    * { box-sizing: border-box; }
+    html, body { height: 100%; overflow: hidden; }
+    body { margin: 0; }
+    #page_content { height: 100dvh; overflow-y: auto; overscroll-behavior: contain;
+      padding: 20px max(20px, calc((100vw - 1180px)/2)) 60px; }
+    h1 { margin: 0 0 8px; font-size: 1.3rem; }
+    h2 { margin: 0 0 8px; font-size: 1rem; }
+    p { margin: 6px 0 12px; }
+    .muted, .path { color: #aaa; }
+    section { padding: 16px; margin: 14px 0; background: #242424; border: 1px solid #555; }
+    button, input, select { font: inherit; }
+    button { padding: 5px 9px; background: #343434; color: #ddd; border: 1px solid #777; border-radius: 2px; cursor: pointer; }
+    button:hover { border-color: #fff; color: #fff; }
+    button:disabled { opacity: .5; cursor: default; }
+    button:focus-visible, input:focus-visible, select:focus-visible { outline: 2px solid #ddd; outline-offset: 2px; }
+    input:not([type=checkbox]), select { padding: 6px; width: 100%; color: #ddd; background: #242424; border: 1px solid #666; border-radius: 2px; }
+    input[type=checkbox] { accent-color: #1677ff; }
+    label { display: block; margin: 8px 0; }
+    label span { display: block; margin-bottom: 4px; }
+    .row { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+    .recipe { margin-top: 10px; padding: 12px; border: 1px solid #555; }
+    .recipe h3 { margin: 0 0 8px; font-size: .95rem; }
+    .recipe-details { margin: 10px 0 12px; padding: 10px; background: #1b1b1b; border: 1px solid #444; }
+    .recipe-details ul { margin: 6px 0 0; padding-left: 20px; max-height: 180px; overflow-y: auto; }
+    .recipe-details li { margin: 5px 0; }
+    .recipe-details .rule-meta { display: block; margin-top: 2px; color: #aaa; font-size: .85rem; }
+    #recipe_picker { position: relative; margin-bottom: 10px; }
+    #recipe_picker summary { padding: 7px 9px; background: #343434; border: 1px solid #777; }
+    #recipe_options { position: absolute; z-index: 10; left: 0; right: 0;
+      max-height: 260px; overflow-y: auto; padding: 8px; background: #242424;
+      border: 1px solid #777; box-shadow: 0 8px 18px #0008; }
+    #recipe_options label { display: flex; align-items: center; gap: 8px; padding: 5px; margin: 0; }
+    #recipe_options label:hover { background: #343434; }
+    [hidden] { display: none !important; }
+    #species_list { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 4px 12px; max-height: 220px; overflow-y: auto; }
+    #species_list label { display: flex; gap: 6px; align-items: center; margin: 2px 0; }
+    details { margin: 8px 0; }
+    summary { cursor: pointer; }
+    .actions { display: flex; gap: 10px; margin: 14px 0; }
+    .actions button { flex: 1; }
+    #message { min-height: 24px; }
+    #message.error { color: #ffb4b4; }
+    #message.success { color: #a6e3a1; }
+    #job { margin-top: 10px; }
+    #log { overflow: auto; max-height: 350px; white-space: pre-wrap; background: #111; padding: 10px; }
+    #plan_summary { white-space: pre-wrap; overflow: auto; max-height: 350px; }
+    #picker { width: min(980px, 96vw); height: min(710px, 92dvh); max-height: 92dvh; padding: 16px; color: #ddd; background: #242424; border: 1px solid #777; border-radius: 0; }
+    #picker[open] { display: flex; flex-direction: column; }
+    #picker::backdrop { background: rgba(0,0,0,.55); }
+    .picker-header { display: grid; grid-template-columns: 1fr auto 1fr; align-items: center; gap: 10px; }
+    .picker-header h2 { margin: 0; }
+    .picker-header .middle { display: flex; gap: 8px; }
+    .picker-header #close { justify-self: end; }
+    #picker_count { margin: 5px 0 6px; color: #aaa; font-size: .85rem; }
+    #grid { display: grid; grid-template-columns: repeat(6, minmax(0,1fr)); gap: 10px; align-content: start; flex: 1; min-height: 0; overflow-y: auto; }
+    .card { min-width: 0; padding: 5px; text-align: left; background: #333; border: 1px solid #666; border-radius: 0; }
+    .card.selected, .card:hover { border-color: #fff; }
+    .thumb { position: relative; width: 100%; height: min(133px, max(72px, calc(33dvh - 118px))); background: #111; overflow: hidden; }
+    .thumb img { width: 100%; height: 100%; object-fit: cover; }
+    .card.selected .thumb::after { content: "✓"; position: absolute; top: 6px; left: 6px; display: grid; place-items: center; width: 25px; height: 25px; border: 2px solid #1677ff; border-radius: 50%; background: #1677ff; color: #fff; font-size: 17px; }
+    .card .name { display: block; margin-top: 4px; font-size: .75rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .picker-footer { display: flex; justify-content: space-between; align-items: center; padding-top: 10px; }
+    #picker_error { min-height: 16px; color: #ffb4b4; }
+    @media (max-width: 740px) {
+      .row { grid-template-columns: 1fr; }
+      #grid { grid-template-columns: repeat(3, minmax(0,1fr)); }
+      .picker-header { grid-template-columns: 1fr auto; }
+      .picker-header .middle { grid-column: 1/-1; grid-row: 2; justify-content: center; }
+    }
+  </style>
+</head>
+<body>
+  <main id="page_content">
+  <h1>Build Dataset</h1>
+  <p class="muted">Choose recipes and backgrounds, check the plan, then start a build when you are ready.</p>
+  <section>
+    <h2>Background pool</h2>
+    <p class="muted">Only selected backgrounds can appear in this dataset. Exact duplicate files stay in the same split.</p>
+    <button id="open_picker" type="button"></button>
+  </section>
+  <section>
+    <h2>Recipes and image counts</h2>
+    <p id="no_recipes" class="muted" hidden>Save a recipe in the Recipe Editor before planning a dataset.</p>
+    <details id="recipe_picker"><summary id="recipe_summary">Choose recipes</summary>
+      <div id="recipe_options"></div></details>
+    <div id="recipes"></div>
+  </section>
+  <section>
+    <h2>Dataset settings</h2>
+    <label><span>Dataset ID</span><input id="dataset_id" value="soybean_dataset" maxlength="80"></label>
+    <label><span>Output directory</span><input id="output_dir"></label>
+    <label><span>Seed</span><input id="seed" type="number" min="0" max="9007199254740991" step="1" value="42"></label>
+    <div class="row">
+      <label><span>Train weight</span><input id="weight_train" type="number" min="0" step="0.05" value="0.7"></label>
+      <label><span>Val weight</span><input id="weight_val" type="number" min="0" step="0.05" value="0.15"></label>
+      <label><span>Test weight</span><input id="weight_test" type="number" min="0" step="0.05" value="0.15"></label>
+    </div>
+    <label><span>Minimum source images per rule and split</span><input id="minimum" type="number" min="1" step="1" value="2"></label>
+    <details><summary>Limit weed species (optional)</summary><div id="species_list"></div></details>
+    <label><span>Reuse splits from dataset directory (optional)</span><input id="reuse"></label>
+    <p class="path" id="plan_path"></p>
+    <p class="path" id="output_path"></p>
+    <p id="message" role="status"></p>
+    <div class="actions">
+      <button id="save" type="button">Save plan</button>
+      <button id="check" type="button">Check plan</button>
+      <button id="build" type="button" disabled>Build dataset</button>
+    </div>
+    <details id="summary_box" hidden><summary>Preflight summary</summary><pre id="plan_summary"></pre></details>
+    <p id="job" role="status"></p>
+    <pre id="log" hidden></pre>
+    <button id="refresh" type="button" hidden>Refresh status</button>
+  </section>
+  </main>
+  <dialog id="picker" aria-label="Choose backgrounds">
+    <div class="picker-header">
+      <h2>Choose a background</h2>
+      <div class="middle">
+        <button id="select_all" type="button">Select all</button>
+        <button id="remove_all" type="button">Remove all</button>
+        <button id="toggle_page" type="button">Deselect page</button>
+      </div>
+      <button id="close" type="button">Close</button>
+    </div>
+    <div id="picker_count" role="status"></div>
+    <div id="grid"></div>
+    <div id="picker_error" role="alert"></div>
+    <div class="picker-footer">
+      <button id="previous" type="button">Previous</button>
+      <span id="page"></span>
+      <button id="next" type="button">Next</button>
+    </div>
+  </dialog>
+  <script>
+    const initial = window.datasetInitial;
+    const names = Array.isArray(initial.backgrounds) ? initial.backgrounds : [];
+    const recipeOptions = initial.recipes || {};
+    const selected = new Set(names);
+    const thumbs = {};
+    const el = id => document.getElementById(id);
+    const picker = el('picker');
+    let page = 0;
+    let checked = false;
+    let complete = false;
+    let resume = false;
+    let busy = false;
+    let jobRunning = false;
+    let outputEdited = false;
+    const pageSize = 18;
+
+    function defaultOutput() {
+      return initial.output_root.replace(/\/$/, '') + '/datasets/' + el('dataset_id').value;
+    }
+    function updatePaths() {
+      el('plan_path').textContent = 'Plan: ' + initial.output_root + '/dataset_plans/' + el('dataset_id').value + '.yaml';
+      el('output_path').textContent = 'Output: ' + el('output_dir').value;
+    }
+    function markChanged() {
+      saveDraft();
+      checked = false;
+      complete = false;
+      resume = false;
+      el('summary_box').hidden = true;
+      el('message').textContent = '';
+      updateActions();
+      updatePaths();
+    }
+    function recipeUse(id) {
+      return [...el('recipe_options').querySelectorAll('.use-recipe')].find(input => input.dataset.recipeId === id);
+    }
+    function selectedRecipeBoxes() {
+      return [...document.querySelectorAll('.recipe')].filter(box => recipeUse(box.dataset.recipeId)?.checked);
+    }
+    function updateRecipeSummary() {
+      const count = selectedRecipeBoxes().length;
+      el('recipe_summary').textContent = count ? 'Recipes · ' + count + ' selected' : 'Choose recipes';
+    }
+    function updateActions() {
+      const validId = /^[A-Za-z0-9][A-Za-z0-9_-]{0,79}$/.test(el('dataset_id').value);
+      const positive = selectedRecipeBoxes().some(recipe =>
+        [...recipe.querySelectorAll('.count')].some(input => Number(input.value) > 0));
+      const valid = validId && selected.size > 0 && positive && el('output_dir').value.trim() !== '';
+      el('save').disabled = busy || !valid;
+      el('check').disabled = busy || !valid;
+      el('build').disabled = busy || !valid || !checked || complete || jobRunning;
+      el('build').textContent = complete ? 'Dataset complete' : resume ? 'Resume build' : 'Build dataset';
+    }
+    function showMessage(message, error = false) {
+      el('message').textContent = message;
+      el('message').className = error ? 'error' : 'success';
+    }
+    function makeInput(type, attrs = {}) {
+      const input = document.createElement('input');
+      input.type = type;
+      for (const [key, value] of Object.entries(attrs)) input.setAttribute(key, value);
+      input.addEventListener('input', markChanged);
+      input.addEventListener('change', markChanged);
+      return input;
+    }
+    function showRecipeDetails(panel, details) {
+      const slots = details.slots || [];
+      const zones = details.zones || [];
+      const heading = document.createElement('strong');
+      heading.textContent = `${slots.length} ${slots.length === 1 ? 'slot' : 'slots'} · ` +
+                            `${zones.length} ${zones.length === 1 ? 'zone' : 'zones'}`;
+      const list = document.createElement('ul');
+      function addRule(rule, title) {
+        const item = document.createElement('li');
+        const label = document.createElement('span');
+        label.textContent = title;
+        const meta = document.createElement('span');
+        meta.className = 'rule-meta';
+        const species = rule.species.length ? rule.species.join(', ') : 'no species filter';
+        meta.textContent = `Species: ${species} · Bbox area: ` +
+                           `${rule.bbox_area_cm2[0]} ≤ area < ${rule.bbox_area_cm2[1]} cm²`;
+        item.append(label, meta);
+        list.append(item);
+      }
+      for (const slot of slots) addRule(slot, `Slot ${slot.id} · ${slot.class}`);
+      for (const zone of zones) {
+        addRule(zone, `Zone ${zone.id} · ${zone.class} · ` +
+                      `${zone.count[0]}–${zone.count[1]} plants · ` +
+                      (zone.painted ? 'painted area' : 'anywhere'));
+      }
+      panel.replaceChildren(heading, list);
+    }
+    async function loadRecipeDetails(box) {
+      const revision = box.querySelector('.revision');
+      const panel = box.querySelector('.recipe-details');
+      const path = revision.value;
+      panel.textContent = 'Loading recipe details…';
+      try {
+        const details = await window.datasetRequest('recipe_details', {path});
+        if (revision.value === path) showRecipeDetails(panel, details);
+      } catch (error) {
+        if (revision.value === path) panel.textContent = 'Recipe details unavailable: ' + error.message;
+      }
+    }
+    function renderRecipes() {
+      const recipes = Object.entries(recipeOptions).sort((a, b) => a[0].localeCompare(b[0]));
+      el('no_recipes').hidden = recipes.length > 0;
+      el('recipe_picker').hidden = recipes.length === 0;
+      for (const [id, paths] of recipes) {
+        const box = document.createElement('div');
+        box.className = 'recipe';
+        box.dataset.recipeId = id;
+        box.hidden = true;
+        const choose = document.createElement('label');
+        const use = makeInput('checkbox');
+        use.className = 'use-recipe';
+        use.dataset.recipeId = id;
+        choose.append(use, document.createTextNode(id));
+        el('recipe_options').append(choose);
+        use.addEventListener('change', () => {
+          box.hidden = !use.checked;
+          if (use.checked) loadRecipeDetails(box);
+          updateRecipeSummary();
+          updateActions();
+        });
+        const heading = document.createElement('h3');
+        heading.textContent = id;
+        const revisionLabel = document.createElement('label');
+        revisionLabel.textContent = 'Revision';
+        const revision = document.createElement('select');
+        revision.className = 'revision';
+        for (const path of paths) {
+          const option = document.createElement('option');
+          option.value = path;
+          option.textContent = path.split('/').pop().replace(/\.json$/, '');
+          revision.append(option);
+        }
+        revision.selectedIndex = Math.max(0, paths.length - 1);
+        revision.addEventListener('change', () => {
+          markChanged();
+          if (use.checked) loadRecipeDetails(box);
+        });
+        revisionLabel.append(revision);
+        const details = document.createElement('div');
+        details.className = 'recipe-details';
+        details.setAttribute('role', 'status');
+        box.append(heading, revisionLabel, details);
+        const counts = document.createElement('div');
+        counts.className = 'row';
+        for (const split of ['train', 'val', 'test']) {
+          const label = document.createElement('label');
+          label.textContent = split[0].toUpperCase() + split.slice(1);
+          const input = makeInput('number', {min: '0', step: '1', value: '0'});
+          input.className = 'count';
+          input.dataset.split = split;
+          label.append(input);
+          counts.append(label);
+        }
+        box.append(counts);
+        el('recipes').append(box);
+      }
+    }
+    function renderSpecies() {
+      for (const name of initial.weed_species || []) {
+        const label = document.createElement('label');
+        const checkbox = makeInput('checkbox');
+        checkbox.value = name;
+        label.append(checkbox, document.createTextNode(name));
+        el('species_list').append(label);
+      }
+    }
+    function saveDraft() {
+      const recipes = {};
+      for (const box of document.querySelectorAll('.recipe')) {
+        const counts = {};
+        for (const input of box.querySelectorAll('.count')) counts[input.dataset.split] = input.value;
+        recipes[box.dataset.recipeId] = {
+          selected: recipeUse(box.dataset.recipeId).checked,
+          revision: box.querySelector('.revision').value,
+          counts
+        };
+      }
+      const fields = {};
+      for (const id of ['dataset_id', 'output_dir', 'seed', 'minimum', 'reuse',
+                         'weight_train', 'weight_val', 'weight_test']) fields[id] = el(id).value;
+      const species = [...el('species_list').querySelectorAll('input:checked')].map(input => input.value);
+      try {
+        sessionStorage.setItem('scene_build_dataset_draft', JSON.stringify({
+          fields, recipes, species, backgrounds: [...selected]
+        }));
+      } catch (_) {}
+    }
+    function restoreDraft() {
+      let draft;
+      try { draft = JSON.parse(sessionStorage.getItem('scene_build_dataset_draft')); }
+      catch (_) { return; }
+      if (!draft || typeof draft !== 'object') return;
+      for (const [id, value] of Object.entries(draft.fields || {})) {
+        if (el(id) && typeof value === 'string') el(id).value = value;
+      }
+      outputEdited = !!draft.fields?.output_dir && el('output_dir').value !== defaultOutput();
+      if (Array.isArray(draft.backgrounds)) {
+        selected.clear();
+        for (const name of draft.backgrounds) if (names.includes(name)) selected.add(name);
+      }
+      for (const box of document.querySelectorAll('.recipe')) {
+        const entry = draft.recipes?.[box.dataset.recipeId];
+        if (!entry) continue;
+        const use = recipeUse(box.dataset.recipeId);
+        use.checked = !!entry.selected;
+        box.hidden = !use.checked;
+        const revision = box.querySelector('.revision');
+        if ([...revision.options].some(option => option.value === entry.revision)) revision.value = entry.revision;
+        for (const input of box.querySelectorAll('.count')) {
+          const value = entry.counts?.[input.dataset.split];
+          if (typeof value === 'string') input.value = value;
+        }
+      }
+      const wanted = new Set(Array.isArray(draft.species) ? draft.species : []);
+      for (const input of el('species_list').querySelectorAll('input')) input.checked = wanted.has(input.value);
+    }
+    function wholeNumber(id) {
+      const value = el(id).value;
+      return /^\d+$/.test(value) ? Number(value) : NaN;
+    }
+    function plan() {
+      const recipes = selectedRecipeBoxes().map(box => {
+        const entry = {path: box.querySelector('.revision').value};
+        for (const input of box.querySelectorAll('.count')) {
+          entry[input.dataset.split] = /^\d+$/.test(input.value) ? Number(input.value) : NaN;
+        }
+        return entry;
+      });
+      const raw = {
+        dataset_id: el('dataset_id').value,
+        output_dir: el('output_dir').value,
+        seed: wholeNumber('seed'),
+        split_fractions: {
+          train: Number(el('weight_train').value),
+          val: Number(el('weight_val').value),
+          test: Number(el('weight_test').value)
+        },
+        min_source_groups_per_rule: wholeNumber('minimum'),
+        background_ids: [...selected].sort(),
+        recipes
+      };
+      const species = [...el('species_list').querySelectorAll('input:checked')].map(input => input.value);
+      if (species.length) raw.weed_species = species;
+      if (el('reuse').value.trim()) raw.reuse_splits_from = el('reuse').value.trim();
+      return raw;
+    }
+    function showJob(job) {
+      jobRunning = !!job && job.state === 'running';
+      el('refresh').hidden = !job;
+      el('log').hidden = !job || !job.log;
+      el('log').textContent = job?.log || '';
+      el('job').textContent = !job ? '' : job.state === 'running' ?
+        'Dataset build is running (PID ' + job.pid + ').' :
+        job.state === 'finished' ? 'Dataset build finished.' :
+        'Dataset build exited with code ' + job.code + '. Review the log below.';
+      updateActions();
+    }
+    async function act(action) {
+      busy = true;
+      updateActions();
+      showMessage(action === 'check' ? 'Checking cutout pools and split assignments…' :
+                  action === 'build' ? 'Starting dataset build…' : 'Saving plan…');
+      try {
+        const result = await window.datasetRequest(action, {plan: plan()});
+        checked = !!result.checked;
+        complete = !!result.complete;
+        resume = !!result.resume;
+        if (result.summary) {
+          el('summary_box').hidden = false;
+          el('plan_summary').textContent = JSON.stringify(result.summary, null, 2);
+        }
+        showJob(result.job);
+        showMessage(result.message);
+      } catch (error) {
+        if (action === 'check') checked = false;
+        showMessage(error.message, true);
+      } finally {
+        busy = false;
+        updateActions();
+      }
+    }
+    for (const action of ['save', 'check', 'build']) el(action).addEventListener('click', () => act(action));
+    el('refresh').addEventListener('click', async () => {
+      try {
+        const result = await window.datasetRequest('status', {plan: plan()});
+        checked = !!result.checked;
+        complete = !!result.complete;
+        resume = !!result.resume;
+        showJob(result.job);
+      }
+      catch (error) { showMessage(error.message, true); }
+    });
+
+    function updatePickerCount() {
+      el('picker_count').textContent = names.length + ' backgrounds · ' + selected.size + ' selected';
+      el('open_picker').textContent = 'Choose backgrounds · ' + selected.size + ' of ' + names.length + ' selected';
+      const visible = pageNames(page);
+      el('toggle_page').textContent = visible.length && visible.every(name => selected.has(name))
+        ? 'Deselect page' : 'Select page';
+      el('toggle_page').disabled = visible.length === 0;
+      updateActions();
+    }
+    function pageNames(index) { return names.slice(index * pageSize, (index + 1) * pageSize); }
+    async function loadThumbnails(index) {
+      const missing = pageNames(index).filter(name => !(name in thumbs));
+      if (!missing.length) return;
+      try {
+        const result = await window.datasetRequest('thumbnails', {names: missing});
+        for (const name of missing) thumbs[name] = result.thumbnails[name] || null;
+        if (result.unavailable && index === page) el('picker_error').textContent = result.unavailable + ' thumbnails unavailable';
+        if (index === page && picker.open) renderPage();
+      } catch (error) {
+        if (index === page) el('picker_error').textContent = error.message;
+      }
+    }
+    function renderPage() {
+      const pages = Math.max(1, Math.ceil(names.length / pageSize));
+      page = Math.max(0, Math.min(page, pages - 1));
+      el('page').textContent = 'Page ' + (page + 1) + ' of ' + pages;
+      el('previous').disabled = page === 0;
+      el('next').disabled = page === pages - 1;
+      updatePickerCount();
+      const cards = [];
+      for (const name of pageNames(page)) {
+        const card = document.createElement('button');
+        card.type = 'button';
+        card.className = 'card';
+        card.classList.toggle('selected', selected.has(name));
+        card.setAttribute('aria-pressed', String(selected.has(name)));
+        card.title = name;
+        const thumb = document.createElement('div');
+        thumb.className = 'thumb';
+        const image = document.createElement('img');
+        image.alt = '';
+        if (thumbs[name]) image.src = thumbs[name];
+        thumb.append(image);
+        const label = document.createElement('span');
+        label.className = 'name';
+        label.textContent = name;
+        card.append(thumb, label);
+        card.addEventListener('click', () => {
+          if (selected.has(name)) selected.delete(name);
+          else selected.add(name);
+          card.classList.toggle('selected', selected.has(name));
+          card.setAttribute('aria-pressed', String(selected.has(name)));
+          updatePickerCount();
+          markChanged();
+        });
+        cards.push(card);
+      }
+      el('grid').replaceChildren(...cards);
+      if (pageNames(page).every(name => name in thumbs) && page < pages - 1) loadThumbnails(page + 1);
+      loadThumbnails(page);
+    }
+    el('open_picker').addEventListener('click', () => {
+      picker.showModal();
+      renderPage();
+    });
+    el('close').addEventListener('click', () => picker.close());
+    picker.addEventListener('cancel', event => { event.preventDefault(); picker.close(); });
+    el('select_all').addEventListener('click', () => {
+      names.forEach(name => selected.add(name));
+      renderPage();
+      markChanged();
+    });
+    el('remove_all').addEventListener('click', () => {
+      selected.clear();
+      renderPage();
+      markChanged();
+    });
+    el('toggle_page').addEventListener('click', () => {
+      const visible = pageNames(page);
+      if (visible.every(name => selected.has(name))) {
+        visible.forEach(name => selected.delete(name));
+      } else {
+        visible.forEach(name => selected.add(name));
+      }
+      renderPage();
+      markChanged();
+    });
+    el('previous').addEventListener('click', () => { page--; renderPage(); });
+    el('next').addEventListener('click', () => { page++; renderPage(); });
+    document.addEventListener('click', event => {
+      if (!el('recipe_picker').contains(event.target)) el('recipe_picker').open = false;
+    });
+
+    el('output_dir').value = defaultOutput();
+    el('dataset_id').addEventListener('input', () => {
+      if (!outputEdited) el('output_dir').value = defaultOutput();
+      markChanged();
+    });
+    el('output_dir').addEventListener('input', () => { outputEdited = true; markChanged(); });
+    for (const input of document.querySelectorAll('#seed, #minimum, #reuse, [id^=weight_]')) {
+      input.addEventListener('input', markChanged);
+    }
+    renderRecipes();
+    renderSpecies();
+    restoreDraft();
+    for (const box of selectedRecipeBoxes()) loadRecipeDetails(box);
+    updateRecipeSummary();
+    updatePickerCount();
+    updatePaths();
+    window.datasetRequest('status', {plan: plan()}).then(result => {
+      checked = !!result.checked;
+      complete = !!result.complete;
+      resume = !!result.resume;
+      if (result.summary) {
+        el('summary_box').hidden = false;
+        el('plan_summary').textContent = JSON.stringify(result.summary, null, 2);
+      }
+      showJob(result.job);
+    }).catch(() => {});
+  </script>
+</body>
+</html>
