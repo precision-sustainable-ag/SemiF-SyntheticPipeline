@@ -24,6 +24,29 @@
     #status { white-space: pre-wrap; border: 1px solid #555; padding: 5px; margin: 8px 0; min-height: 2em; }
     .hint { color: #aaa; }
     .thumb-box { height: 125px; display: grid; place-items: center; border: 1px solid #555; }
+    #cutout_picker { box-sizing: border-box; width: min(1040px, 96vw); max-height: 98vh;
+      padding: 16px; color: #ddd; background: #242424; border: 1px solid #777; }
+    #cutout_picker::backdrop { background: rgba(0, 0, 0, .78); }
+    .cutout-filters { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+      gap: 8px; margin: 10px 0; }
+    .cutout-filters > label, .area-bin-field { display: grid; grid-template-rows: 1.25em auto;
+      align-content: start; min-width: 0; margin: 0; }
+    .cutout-validated { margin: 7px 0; }
+    .area-bin-picker { position: relative; min-width: 0; margin: 0; }
+    .area-bin-picker summary { box-sizing: border-box; padding: 2px 6px; border: 1px solid #777;
+      cursor: pointer; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .area-bin-options { position: absolute; z-index: 2; min-width: 100%; max-height: 250px;
+      overflow-y: auto; box-sizing: border-box; padding: 6px 8px; border: 1px solid #777;
+      background: #303030; box-shadow: 0 5px 12px #111; }
+    .area-bin-options label { display: block; margin: 0; white-space: nowrap; padding: 3px 0; }
+    .cutout-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(145px, 1fr));
+      gap: 10px; max-height: min(72vh, 600px); overflow-y: auto; }
+    .cutout-card { min-width: 0; padding: 6px; text-align: left; color: inherit;
+      background: #333; border: 1px solid #666; cursor: pointer; }
+    .cutout-card:hover, .cutout-card.selected { border-color: #fff; }
+    .cutout-card img { display: block; width: 100%; height: 100px; object-fit: contain;
+      background: #111; }
+    .cutout-card span { display: block; margin-top: 4px; overflow-wrap: anywhere; }
     .thumb-box img { max-width: 145px; max-height: 120px; }
     #rules { list-style: none; padding: 0; max-height: 180px; overflow-y: auto; }
     #rules li { margin: 3px 0; }
@@ -103,12 +126,28 @@
     <button class="mode" data-mode="erase">Erase paint</button>
     <div id="status" role="status">Loading assets…</div>
     <div id="loading" role="status" aria-live="polite" hidden><span id="loading_text"></span> <progress></progress></div>
-    <label>Browse example batch<select id="batch"><option value="">Select a cutout batch</option></select></label>
-    <p class="hint">This batch supplies examples and new-rule defaults. Each rule has its own eligible batches.</p>
-    <label>Find example cutout<input id="cutout_search" type="search" placeholder="Species or cutout ID"></label>
-    <label>Example cutout<select id="cutout" disabled></select></label>
+    <button id="cutout_picker_button" type="button">Choose example cutout</button>
+    <input id="cutout" type="hidden">
     <div class="thumb-box"><img id="thumbnail" alt="Selected cutout"></div>
-    <p id="cutout_info" class="hint"></p>
+    <p id="cutout_info" class="hint">Choose a cutout to set stamp defaults. Rules can use matching cutouts from every batch.</p>
+    <dialog id="cutout_picker" aria-label="Choose a cutout">
+      <div class="picker-header"><h2>Choose a cutout</h2>
+        <button id="cutout_picker_close" type="button">Close</button></div>
+      <div class="cutout-filters">
+        <label><span>Class</span><select id="cutout_class"><option value="all">All</option><option value="crop" selected>Crop</option><option value="weed">Weed</option></select></label>
+        <label><span>Species</span><select id="cutout_species"><option value="">All species</option></select></label>
+        <div class="area-bin-field"><span id="cutout_area_label">Size</span>
+          <details id="cutout_area_bins" class="area-bin-picker" aria-labelledby="cutout_area_label"><summary>All bins</summary>
+            <div id="cutout_area_options" class="area-bin-options"></div></details></div>
+        <label><span>Sort</span><select id="cutout_sort"><option value="area_asc">Size: smallest first</option><option value="area_desc">Size: largest first</option><option value="species">Species</option></select></label>
+        <label><span>Search</span><input id="cutout_search" type="search" placeholder="Species or cutout ID"></label>
+      </div>
+      <div class="cutout-validated"><input id="cutout_validated" type="checkbox" aria-label="Validated only"> <span>Validated only</span></div>
+      <div id="cutout_results" role="status"></div>
+      <div id="cutout_grid" class="cutout-grid"></div>
+      <div class="picker-footer"><button id="cutout_previous" type="button">Previous</button>
+        <span id="cutout_page"></span><button id="cutout_next" type="button">Next</button></div>
+    </dialog>
     <label>Stamp rotation <span id="rotation_value">0°</span><input id="rotation" type="range" min="0" max="359" value="0"></label>
     <label><input id="flip" type="checkbox"> Flip stamped slot horizontally</label>
 
@@ -137,7 +176,9 @@
     <div id="rule_editor" hidden>
       <strong id="selected_title"></strong>
       <label>Rule ID<input id="rule_id" type="text"></label>
+      <details id="legacy_batches" hidden><summary>Legacy batch restriction</summary>
       <label>Eligible batches (comma separated)<input id="rule_batches" type="text"></label>
+      </details>
       <label>Species (comma separated; blank means all in class)<input id="rule_species" type="text"></label>
       <div class="pair">
         <label>Min bbox cm²<input id="rule_area_min" type="number" min="0" step="any"></label>
@@ -198,7 +239,7 @@
     const colors = {crop:'#ff0000', weed:'#ffff00', exclude:'#0000ff'};
     let assets, cutouts = [], recipe = null, resolved = null, preview = null;
     let selected = null, mode = 'stamp_crop', working = false, drawing = false, lastPoint = null;
-    let hoverPoint = null, hoverFrame = 0, imageSerial = 0, batchSerial = 0;
+    let hoverPoint = null, hoverFrame = 0, imageSerial = 0, gallerySerial = 0, galleryPage = 0;
     let backgroundWidth = 0, backgroundHeight = 0, nextIndex = 0;
     let savedRevision = null, savedFingerprint = null, paintDirty = false, ruleFormDirty = false, previewStale = false;
     let undoStack = [], redoStack = [], eligibleSerial = 0;
@@ -257,7 +298,7 @@
     let displayedBackground = null;
     function clone(value) { return JSON.parse(JSON.stringify(value)); }
     function blankRecipe() {
-      return {kind:'recipe', schema_version:2, recipe_id:$('recipe_id').value.trim() || 'soy_trial_01',
+      return {kind:'recipe', schema_version:3, recipe_id:$('recipe_id').value.trim() || 'soy_trial_01',
         revision:1, background:{id:$('background').value, footprint_cm2:Number($('footprint').value)},
         class_map:{background:0,crop:1,weed:2}, compositor_profile:'soil_match_v3',
         shadow_direction_degrees:135,
@@ -477,7 +518,8 @@
       ruleFormDirty=false;updateSaveState();
       $('inspector_section').open=true;
       renderRules(); $('selected_title').textContent=(kind==='slot'?'Slot':'Zone')+' · '+rule.class;
-      $('rule_id').value=rule.id; $('rule_batches').value=rule.selector.batches.join(', ');
+      $('rule_id').value=rule.id; $('legacy_batches').hidden=recipe.schema_version!==2;
+      $('rule_batches').value=(rule.selector.batches||[]).join(', ');
       $('rule_species').value=rule.selector.species.join(', ');
       $('rule_area_min').value=rule.selector.bbox_area_cm2[0]; $('rule_area_max').value=rule.selector.bbox_area_cm2[1];
       $('rule_validated').checked=rule.selector.validated_only;
@@ -510,6 +552,12 @@
       const low=Number($('rule_area_min').value), high=Number($('rule_area_max').value);
       $('eligible_count').textContent='Eligible cutouts: checking…';
       try {
+        if(recipe.schema_version===3) {
+          const response=await post('/api/eligible_count',{rule:{class:rule.class,
+            selector:{species,bbox_area_cm2:[low,high],validated_only:$('rule_validated').checked}}});
+          if(serial===eligibleSerial)$('eligible_count').textContent='Eligible cutouts: '+response.count;
+          return;
+        }
         let count=0;
         for(const batch of batches) {
           if(!batchCache.has(batch))batchCache.set(batch,fetch('/api/cutouts?batch='+encodeURIComponent(batch)+
@@ -564,7 +612,7 @@
       return prefix+'_'+String(n).padStart(2,'0');
     }
     async function addSlot(point) {
-      if(working || !recipe || !$('batch').value) {status('Select a batch first.');return;}
+      if(working || !recipe) return;
       if(ruleFormDirty){status('Apply or discard rule settings before stamping.');return;}
       const item=cutouts.find(row=>row.id===$('cutout').value);
       if(!item) {status('Select an available example cutout.');return;}
@@ -574,7 +622,7 @@
       next.slots.push({id:uniqueId(cls+'_slot'),class:cls,
         anchor_xy:[Math.max(0,Math.min(1,point.x/512)),Math.max(0,Math.min(1,point.y/512))],
         position_jitter_xy:[0.02,0.02],rotation_degrees:{center:Number($('rotation').value),jitter:8},
-        selector:{batches:[$('batch').value],species:[item.species],
+        selector:{...(recipe.schema_version===2?{batches:[item.batch]}:{}),species:[item.species],
           bbox_area_cm2:[Math.max(0,Number((item.area_cm2*.5).toFixed(4))),Number((item.area_cm2*1.5).toFixed(4))],
           validated_only:false},scale_multiplier:[.9,1.1],max_bbox_overlap:1,
         pinned_cutout_id:null,flip_horizontal:$('flip').checked});
@@ -599,27 +647,107 @@
       } catch(error) {resolved=null;previewStale=true;updateSaveState();status(error.message);}
       finally {busy(false);}
     }
-    async function loadCutouts() {
-      const serial=++batchSerial,batch=$('batch').value;
-      cutouts=[];$('cutout').replaceChildren();$('thumbnail').removeAttribute('src');
-      if(!batch) {status('Select a batch to choose example cutouts.');return;}
-      status('Loading cutouts from '+batch+'…');
+    async function showCutoutPage(reset=false) {
+      if(reset)galleryPage=0;
+      const serial=++gallerySerial;
+      const selectedBins=[...$('cutout_area_options').querySelectorAll('input:checked')]
+        .map(input=>input.value);
+      const params=new URLSearchParams({
+        class:$('cutout_class').value,species:$('cutout_species').value,
+        area_bins:selectedBins.length?selectedBins.join(','):'none',
+        sort:$('cutout_sort').value,q:$('cutout_search').value,
+        validated_only:String($('cutout_validated').checked),page:String(galleryPage)});
+      $('cutout_results').textContent='Loading cutouts…';
+      $('cutout_grid').replaceChildren();
       try {
-        const response=await fetch('/api/cutouts?batch='+encodeURIComponent(batch)+'&include_unvalidated=true');
-        if(!response.ok) throw new Error('Could not load cutouts');
-        const data=await response.json(); if(serial!==batchSerial)return;
-        cutouts=data.cutouts; filterCutouts(); status('Loaded '+cutouts.length+' example cutouts.');
-      } catch(error) {if(serial===batchSerial) status(error.message);}
+        const response=await fetch('/api/cutout_gallery?'+params);
+        const data=await response.json();
+        if(!response.ok)throw new Error(data.error || 'Could not load cutouts');
+        if(serial!==gallerySerial)return;
+        const pages=Math.max(1,Math.ceil(data.total/data.page_size));
+        $('cutout_results').textContent=data.total+' matching cutouts';
+        $('cutout_page').textContent='Page '+(galleryPage+1)+' of '+pages;
+        $('cutout_previous').disabled=galleryPage===0;
+        $('cutout_next').disabled=galleryPage>=pages-1;
+        const images=new Map();
+        for(const item of data.cutouts) {
+          const card=document.createElement('button');card.type='button';card.className='cutout-card';
+          card.classList.toggle('selected',item.id===$('cutout').value);
+          const img=document.createElement('img');img.alt='';
+          const label=document.createElement('span');
+          label.textContent=item.species+' · '+item.area_cm2.toFixed(2)+' cm²'+
+            (item.validated?' · validated':'');
+          card.title=item.id;card.setAttribute('aria-label',item.id+' '+label.textContent);
+          card.append(img,label);$('cutout_grid').append(card);images.set(item.id,img);
+          card.onclick=()=>{cutouts=[item];$('cutout').value=item.id;updateThumbnail();
+            $('cutout_picker').close();};
+        }
+        if(data.cutouts.length) {
+          const thumbs=await post('/api/cutout_gallery_thumbnails',
+            {ids:data.cutouts.map(item=>item.id)});
+          if(serial===gallerySerial && $('cutout_picker').open)
+            for(const item of thumbs.thumbnails)images.get(item.id).src=item.data_url;
+        }
+      }catch(error){if(serial===gallerySerial)$('cutout_results').textContent=error.message;}
     }
     function filterCutouts() {
-      const previous=$('cutout').value, query=$('cutout_search').value.trim().toLowerCase();
-      const filtered=cutouts.filter(item=>(!isStampMode() || item.label===(mode==='stamp_crop'?1:2)) &&
-        (!query || item.species.includes(query) || item.id.toLowerCase().includes(query)));
-      $('cutout').replaceChildren();
-      for(const item of filtered) $('cutout').add(new Option(item.species+' · '+item.area_cm2.toFixed(2)+' cm² · '+item.id.split('/').pop(),item.id));
-      if(filtered.some(item=>item.id===previous)) $('cutout').value=previous;
-      $('cutout').disabled=!filtered.length; updateThumbnail();
+      if(isStampMode()) {
+        const nextClass=mode==='stamp_crop'?'crop':'weed';
+        if($('cutout_class').value!==nextClass) {
+          $('cutout_class').value=nextClass;
+          galleryPage=0;
+        }
+      }
+      if($('cutout_picker').open)showCutoutPage();
     }
+    $('cutout_picker_button').onclick=async()=>{
+      $('cutout_picker').showModal();
+      try {
+        const response=await fetch('/api/cutout_facets');
+        const data=await response.json();
+        if(!response.ok)throw new Error(data.error || 'Could not load species');
+        const old=$('cutout_species').value;
+        $('cutout_species').replaceChildren(new Option('All species',''));
+        for(const name of data.species)$('cutout_species').add(new Option(name,name));
+        $('cutout_species').value=old;
+        const previous=[...$('cutout_area_options').querySelectorAll('input:checked')]
+          .map(input=>input.value);
+        const firstLoad=!$('cutout_area_options').children.length;
+        $('cutout_area_options').replaceChildren();
+        for(const bin of data.area_bins) {
+          const label=document.createElement('label');
+          const input=document.createElement('input');
+          input.type='checkbox';input.value=bin.name;
+          input.checked=firstLoad || previous.includes(bin.name);
+          label.append(input,' '+bin.name+' cm²');
+          $('cutout_area_options').append(label);
+        }
+        updateAreaBinSummary();
+        showCutoutPage();
+      }catch(error){$('cutout_results').textContent=error.message;}
+    };
+    $('cutout_picker_close').onclick=()=>$('cutout_picker').close();
+    $('cutout_previous').onclick=()=>{galleryPage--;showCutoutPage();};
+    $('cutout_next').onclick=()=>{galleryPage++;showCutoutPage();};
+    let gallerySearchTimer=0;
+    function updateAreaBinSummary() {
+      const inputs=[...$('cutout_area_options').querySelectorAll('input')];
+      const selected=inputs.filter(input=>input.checked);
+      $('cutout_area_bins').querySelector('summary').textContent=
+        selected.length===inputs.length?'All bins':
+        selected.length?`${selected.length} bin${selected.length===1?'':'s'}`:'No bins';
+    }
+    $('cutout_area_options').addEventListener('change',()=>{
+      updateAreaBinSummary();showCutoutPage(true);
+    });
+    for(const id of ['cutout_class','cutout_species',
+                     'cutout_sort','cutout_search','cutout_validated'])
+      $(id).addEventListener(id==='cutout_search'?'input':'change',()=>{
+        if(id==='cutout_search') {
+          clearTimeout(gallerySearchTimer);
+          gallerySearchTimer=setTimeout(()=>showCutoutPage(true),250);
+        } else showCutoutPage(true);
+      });
     function updateThumbnail() {
       clearGhost(); const item=cutouts.find(row=>row.id===$('cutout').value);
       if(!item) {$('thumbnail').removeAttribute('src');$('cutout_info').textContent='No matching cutout.';return;}
@@ -671,7 +799,6 @@
     $('reuse_limit').onchange=()=>{if(recipe){const next=clone(recipe);next.max_cutout_uses_per_image=Number($('reuse_limit').value);markEdited(next);}};
     $('background').onchange=()=>{if(recipe){const next=clone(recipe);next.background.id=$('background').value;markEdited(next);}};
     $('recipe_id').onchange=()=>{if(recipe){const next=clone(recipe);next.recipe_id=$('recipe_id').value.trim();markEdited(next);}};
-    $('batch').onchange=loadCutouts;$('cutout_search').oninput=filterCutouts;$('cutout').onchange=updateThumbnail;
     $('brush').oninput=()=>{$('brush_value').textContent=$('brush').value;scheduleHover(hoverPoint);};
     for(const input of $('rule_editor').querySelectorAll('input'))
       input.addEventListener('input',()=>{ruleFormDirty=true;updateSaveState();});
@@ -698,12 +825,15 @@
       else if((key==='z' && event.shiftKey)||key==='y'){event.preventDefault();$('redo').click();}
     });
     $('add_zone').onclick=async()=>{
-      if(working||!recipe||!$('batch').value){status('Select an example batch first.');return;}
+      if(working||!recipe)return;
       if(ruleFormDirty){status('Apply or discard rule settings before adding a zone.');return;}
       if(selected?.kind==='zone_group'){status('Use Apply zone painting for this zone, or New zone draft to add another.');return;}
       const cls=$('zone_class').value,next=clone(recipe), low=Number($('zone_min').value), high=Number($('zone_max').value);
+      const example=cutouts.find(item=>item.id===$('cutout').value);
+      if(recipe.schema_version===2 && !example){status('Choose an example cutout for this legacy recipe.');return;}
       next.zone_groups.push({id:uniqueId(cls+'_zone'),class:cls,count:[low,high],region:regionFor(cls),
-        selector:{batches:[$('batch').value],species:cls==='crop'?['soybean']:[],
+        selector:{...(recipe.schema_version===2?{batches:[example.batch]}:{}),
+          species:cls==='crop'?['soybean']:[],
           bbox_area_cm2:cls==='crop'?[1,500]:[1,100],validated_only:false},
         rotation_degrees:{center:0,jitter:25},scale_multiplier:[.9,1.1],max_bbox_overlap:.25});
       markEdited(next);paintDirty=false;paintCtx.clearRect(0,0,512,512);
@@ -719,7 +849,7 @@
       if(paintDirty){status('Apply or discard zone painting before changing rule settings.');return;}
       const next=clone(recipe), rule=next[selected.kind==='slot'?'slots':'zone_groups'][selected.index];
       rule.id=$('rule_id').value.trim();
-      rule.selector.batches=$('rule_batches').value.split(',').map(v=>v.trim()).filter(Boolean);
+      if(recipe.schema_version===2)rule.selector.batches=$('rule_batches').value.split(',').map(v=>v.trim()).filter(Boolean);
       rule.selector.species=$('rule_species').value.split(',').map(v=>v.trim().toLowerCase()).filter(Boolean);
       rule.selector.bbox_area_cm2=[Number($('rule_area_min').value),Number($('rule_area_max').value)];
       rule.selector.validated_only=$('rule_validated').checked;
@@ -733,7 +863,7 @@
           if(!chosen){status('Select a cutout to pin.');return;}
           if((rule.class==='crop'?1:2)!==chosen.label){status('Pinned cutout must match the rule class.');return;}
           rule.pinned_cutout_id=chosen.id;
-          if(!rule.selector.batches.includes($('batch').value))rule.selector.batches.push($('batch').value);
+          if(recipe.schema_version===2 && !rule.selector.batches.includes(chosen.batch))rule.selector.batches.push(chosen.batch);
           if(rule.selector.species.length && !rule.selector.species.includes(chosen.species))rule.selector.species.push(chosen.species);
           rule.selector.bbox_area_cm2[0]=Math.min(rule.selector.bbox_area_cm2[0],chosen.area_cm2);
           rule.selector.bbox_area_cm2[1]=Math.max(rule.selector.bbox_area_cm2[1],chosen.area_cm2+.0001);
@@ -806,12 +936,9 @@
       try{
         assets=await (await fetch('/api/assets')).json();
         for(const name of assets.backgrounds)$('background').add(new Option(name,name));
-        const batches=Object.entries(assets.batches).sort((a,b)=>
-          a[0].split('_')[0].localeCompare(b[0].split('_')[0]) || b[0].localeCompare(a[0]));
-        for(const [name,counts] of batches)$('batch').add(new Option(name+' ('+counts.crop+' crop, '+counts.weed+' weed records)',name));
         $('footprint').value=assets.default_background_fov_cm2;
         recipe=blankRecipe();renderRules();drawBackground();updateSaveState();
-        status('Select a batch, choose an example cutout, and click the image to add a slot.');
+        status('Choose an example cutout, then click the image to add a slot.');
       }catch(error){status('Could not load assets: '+error.message);}
     })();
   </script>

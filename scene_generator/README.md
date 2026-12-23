@@ -42,6 +42,24 @@ The default paths are in `src/scene_generation/config.py`. Set these environment
 
 To exclude a specific cutout from future recipes and dataset builds, add its `batch_id/cutout_id` to `EXCLUDED_CUTOUT_IDS` in `src/scene_generation/config.py` and restart the app. Existing scene records can still resolve their original cutout.
 
+## Prepare the cutout catalog
+
+The gallery and version 3 recipes use a prepared, read-only Parquet catalog. Before opening the gallery or previewing a version 3 recipe, run:
+
+    python -m src.scene_generation.prepared_catalog
+
+The command writes versioned Parquet data and gallery thumbnails under
+SEMIF_SCENE_OUTPUT_ROOT/catalog/ (default:
+/mnt/thunder_storage/ajajoo3/tmp/semif-scene-poc/catalog/). It reads AgIR DB v2
+and cutout assets without modifying them. Run it again after cutout imports or
+metadata changes, then restart the app to pick up the new catalog version.
+Later preparations reuse records whose source files have unchanged size and
+modification time. Use --full if a source file may have changed without those
+attributes changing. Preparation can take a long time on the first run. The previous complete
+version remains available until the new version is published. Keep old
+catalog-<version>.parquet files while saved snapshots or scenes reference them.
+No recipe or dataset is created by preparation.
+
 ## Create a recipe
 
 1. Choose a background and a cutout batch.

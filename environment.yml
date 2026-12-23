@@ -20,6 +20,7 @@ dependencies:
   - matplotlib
   - reportlab
   - pandas
+  - pyarrow
   - seaborn
   - pip:
       # In case any specific packages need to be installed via pip
