@@ -17,6 +17,7 @@ import streamlit.components.v1 as components
 from src.scene_generation import config
 from scene_generator.background_thumbnails import thumbnail_data
 from src.scene_generation.catalog import Catalog
+from src.scene_generation.prepared_catalog import gallery_thumbnails
 from src.scene_generation.engine import preview_data, render_scene, save_scene
 from src.scene_generation.recipe_contract import validate_recipe
 from src.scene_generation.services import (RecipePreviewService, cutout_preview_png,
@@ -68,6 +69,39 @@ def dispatch(catalog: Catalog, previews: RecipePreviewService, request: dict) ->
     if method == "GET":
         if path == "/api/assets":
             return catalog.summary()
+        if path == "/api/cutout_facets":
+            if catalog.prepared is None:
+                raise ValueError("Prepare the cutout catalog before opening the gallery")
+            return {"species": catalog.prepared.species(),
+                    "area_bins": [{"name": name, "min": low, "max": high}
+                                  for name, low, high in config.AREA_BINS],
+                    "catalog_version": catalog.prepared.version}
+        if path == "/api/cutout_gallery":
+            if catalog.prepared is None:
+                raise ValueError("Prepare the cutout catalog before opening the gallery")
+            label_text = query.get("class", ["all"])[0]
+            if label_text not in ("all", "crop", "weed"):
+                raise ValueError("Invalid cutout class")
+            label = {"all": None, "crop": 1, "weed": 2}[label_text]
+            low = float(query.get("min_area_cm2", ["0"])[0])
+            high = float(query.get("max_area_cm2", ["1000000000"])[0])
+            if not 0 <= low < high <= 1e9:
+                raise ValueError("Invalid size range")
+            requested_bins = query.get("area_bins", [None])[0]
+            area_bins = None
+            if requested_bins is not None:
+                names = {name for name, _, _ in config.AREA_BINS}
+                area_bins = (frozenset() if requested_bins == "none"
+                             else frozenset(requested_bins.split(",")))
+                if not area_bins <= names or "" in area_bins:
+                    raise ValueError("Invalid area bins")
+            page = int(query.get("page", ["0"])[0])
+            return catalog.prepared.search(
+                label=label, species=query.get("species", [""])[0].strip().casefold(),
+                low=low, high=high, area_bins=area_bins,
+                validated_only=query.get("validated_only", ["false"])[0] == "true",
+                query=query.get("q", [""])[0].strip().casefold(),
+                sort=query.get("sort", ["area_asc"])[0], page=page)
         if path == "/api/cutouts":
             batch = query.get("batch", [""])[0]
             include_unvalidated = query.get("include_unvalidated", ["true"])[0] == "true"
@@ -88,6 +122,15 @@ def dispatch(catalog: Catalog, previews: RecipePreviewService, request: dict) ->
         payload = request.get("body")
         if not isinstance(payload, dict):
             raise ValueError("Request must be an object")
+        if path == "/api/cutout_gallery_thumbnails":
+            return gallery_thumbnails(catalog, payload.get("ids"))
+        if path == "/api/eligible_count":
+            if catalog.prepared is None:
+                raise ValueError("Prepared catalog is unavailable")
+            rule = payload.get("rule")
+            if not isinstance(rule, dict):
+                raise ValueError("Invalid rule")
+            return {"count": len(catalog.prepared.pool(rule))}
         if path == "/api/background_thumbnails":
             return thumbnail_data(catalog, payload.get("ids"))
         if path == "/api/validate_recipe":

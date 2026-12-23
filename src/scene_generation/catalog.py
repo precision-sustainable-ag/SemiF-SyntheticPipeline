@@ -58,6 +58,13 @@ class Catalog:
         self._loaded_batches: set[str] = set()
         self._load_lock = threading.RLock()
         self._batches: dict[str, dict] = {}
+        self.prepared = None
+        self._prepared_versions = {}
+        if self.db_path is not None:
+            from .prepared_catalog import CATALOG_ROOT, PreparedCatalog
+            if (CATALOG_ROOT / "current.json").is_file():
+                self.prepared = PreparedCatalog(asset_root=self.asset_root)
+                self._prepared_versions[self.prepared.version] = self.prepared
         if self.db_path is not None:
             self._read_batch_index()
         else:
@@ -187,7 +194,20 @@ class Catalog:
         except (OSError, ValueError, TypeError, KeyError, json.JSONDecodeError):
             self.skipped["invalid_metadata"] += 1
 
+    def prepared_for_version(self, version: str):
+        if self.prepared is not None and self.prepared.version == version:
+            return self.prepared
+        if version not in self._prepared_versions:
+            from .prepared_catalog import PreparedCatalog
+            self._prepared_versions[version] = PreparedCatalog(
+                asset_root=self.asset_root, version=version)
+        return self._prepared_versions[version]
+
     def get_cutout(self, cutout_id: str | None) -> Cutout | None:
+        if isinstance(cutout_id, str) and self.prepared is not None:
+            prepared_cutout = self.prepared.cutout(cutout_id)
+            if prepared_cutout is not None:
+                return prepared_cutout
         if isinstance(cutout_id, str) and "/" in cutout_id:
             self._load_batch(cutout_id.split("/", 1)[0])
         with self._load_lock:

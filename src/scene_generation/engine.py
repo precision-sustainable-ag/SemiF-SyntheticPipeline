@@ -651,7 +651,7 @@ def render_scene(catalog: Catalog, recipe: dict) -> tuple[Image.Image, Image.Ima
         verify_resolved_scene(catalog, recipe)
         recipe = {"version": 1, "background": recipe["background"],
                   "class_ids": recipe["class_ids"], "placements": recipe["placements"],
-                  "warnings": []}
+                  "catalog_version": recipe.get("catalog_version"), "warnings": []}
     if not isinstance(recipe, dict) or recipe.get("version") != 1 or recipe.get("class_ids") != config.CLASS_IDS:
         raise ValueError("Unsupported recipe version or class mapping")
     background_id = recipe.get("background")
@@ -668,7 +668,9 @@ def render_scene(catalog: Catalog, recipe: dict) -> tuple[Image.Image, Image.Ima
     for index, placement in enumerate(placements, 1):
         if not isinstance(placement, dict):
             raise ValueError("Invalid placement")
-        cutout = catalog.get_cutout(placement.get("cutout_id"))
+        cutout = (catalog.prepared_for_version(recipe["catalog_version"]).cutout(
+            placement.get("cutout_id")) if recipe.get("catalog_version")
+            else catalog.get_cutout(placement.get("cutout_id")))
         if cutout is None or cutout.label != placement.get("label"):
             raise ValueError("Unknown cutout or class mismatch")
         x, y, cw, ch = (placement.get(key) for key in ("x", "y", "width", "height"))

@@ -71,12 +71,13 @@ def _rotation(value: object) -> dict:
     return {"center": center, "jitter": jitter}
 
 
-def _selector(value: object) -> dict:
-    value = _fields(value, {"batches"}, {"species", "bbox_area_cm2", "validated_only"}, "selector")
-    batches = value["batches"]
-    if not isinstance(batches, list) or not batches or len(batches) > 100 or any(
+def _selector(value: object, schema_version: int) -> dict:
+    value = _fields(value, {"batches"} if schema_version == 2 else set(),
+                    {"species", "bbox_area_cm2", "validated_only"}, "selector")
+    batches = value.get("batches")
+    if schema_version == 2 and (not isinstance(batches, list) or not batches or len(batches) > 100 or any(
         not isinstance(item, str) or not item or len(item) > 100 for item in batches
-    ) or len(set(batches)) != len(batches):
+    ) or len(set(batches)) != len(batches)):
         raise ValueError("selector.batches must contain distinct batch IDs")
     species = value.get("species", [])
     if not isinstance(species, list) or len(species) > 100 or any(
@@ -90,8 +91,11 @@ def _selector(value: object) -> dict:
     validated = value.get("validated_only", True)
     if type(validated) is not bool:
         raise ValueError("selector.validated_only must be boolean")
-    return {"batches": batches, "species": sorted(set(item.strip().casefold() for item in species)),
-            "bbox_area_cm2": area, "validated_only": validated}
+    result = {"species": sorted(set(item.strip().casefold() for item in species)),
+              "bbox_area_cm2": area, "validated_only": validated}
+    if schema_version == 2:
+        result["batches"] = batches
+    return result
 
 
 def validate_recipe(recipe: object) -> dict:
@@ -99,8 +103,9 @@ def validate_recipe(recipe: object) -> dict:
     recipe = _fields(recipe, {"kind", "schema_version", "recipe_id", "revision", "background",
                               "class_map", "compositor_profile", "slots", "zone_groups"},
                      {"shadow_direction_degrees", "max_cutout_uses_per_image"}, "recipe")
-    if recipe["kind"] != "recipe" or type(recipe["schema_version"]) is not int or recipe["schema_version"] != 2:
-        raise ValueError("Expected recipe schema version 2")
+    if recipe["kind"] != "recipe" or type(recipe["schema_version"]) is not int or recipe["schema_version"] not in (2, 3):
+        raise ValueError("Expected recipe schema version 2 or 3")
+    schema_version = recipe["schema_version"]
     if not isinstance(recipe["recipe_id"], str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", recipe["recipe_id"]):
         raise ValueError("Invalid recipe_id")
     if type(recipe["revision"]) is not int or recipe["revision"] < 1:
@@ -122,7 +127,7 @@ def validate_recipe(recipe: object) -> dict:
     slots, groups = recipe["slots"], recipe["zone_groups"]
     if not isinstance(slots, list) or not isinstance(groups, list) or len(slots) + len(groups) > 80:
         raise ValueError("Invalid slots or zone_groups")
-    result = {"kind": "recipe", "schema_version": 2, "recipe_id": recipe["recipe_id"],
+    result = {"kind": "recipe", "schema_version": schema_version, "recipe_id": recipe["recipe_id"],
               "revision": recipe["revision"], "background": {"id": background["id"],
               "footprint_cm2": footprint}, "class_map": dict(config.CLASS_IDS),
               "compositor_profile": recipe["compositor_profile"], "shadow_direction_degrees": direction,
@@ -132,7 +137,7 @@ def validate_recipe(recipe: object) -> dict:
         slot = _fields(slot, {"id", "class", "anchor_xy", "selector"},
                        {"position_jitter_xy", "rotation_degrees", "scale_multiplier",
                         "pinned_cutout_id", "max_bbox_overlap", "flip_horizontal"}, "slot")
-        common = _item_common(slot, ids)
+        common = _item_common(slot, ids, schema_version)
         anchor = _pair(slot["anchor_xy"], 0, 1, "anchor_xy")
         jitter = _pair(slot.get("position_jitter_xy", [0, 0]), 0, 1, "position_jitter_xy")
         pin = slot.get("pinned_cutout_id")
@@ -147,7 +152,7 @@ def validate_recipe(recipe: object) -> dict:
         group = _fields(group, {"id", "class", "count", "selector"},
                         {"region", "rotation_degrees", "scale_multiplier", "max_bbox_overlap"},
                         "zone_group")
-        common = _item_common(group, ids)
+        common = _item_common(group, ids, schema_version)
         count = group["count"]
         if not isinstance(count, list) or len(count) != 2 or any(
             type(n) is not int or not 0 <= n <= 80 for n in count
@@ -162,7 +167,7 @@ def validate_recipe(recipe: object) -> dict:
     return result
 
 
-def _item_common(item: dict, ids: set[str]) -> dict:
+def _item_common(item: dict, ids: set[str], schema_version: int) -> dict:
     item_id = item["id"]
     if not isinstance(item_id, str) or not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}", item_id) or item_id in ids:
         raise ValueError("Placement rule IDs must be unique and nonempty")
@@ -173,7 +178,7 @@ def _item_common(item: dict, ids: set[str]) -> dict:
     if scale[0] > scale[1]:
         raise ValueError("scale_multiplier bounds must increase")
     overlap = _number(item.get("max_bbox_overlap", 0.25), 0, 1, "max_bbox_overlap")
-    return {"id": item_id, "class": item["class"], "selector": _selector(item["selector"]),
+    return {"id": item_id, "class": item["class"], "selector": _selector(item["selector"], schema_version),
             "rotation_degrees": _rotation(item.get("rotation_degrees", {"center": 0, "jitter": 0})),
             "scale_multiplier": scale, "max_bbox_overlap": overlap}
 
@@ -221,6 +226,47 @@ def build_catalog_snapshot(catalog: Catalog, batches: list[str],
 
 
 
+def build_prepared_snapshot(catalog: Catalog, allowed_ids: set[str] | None = None) -> dict:
+    """Freeze a prepared catalog version and optional split-specific pool."""
+    prepared = getattr(catalog, "prepared", None)
+    if prepared is None:
+        raise ValueError("Prepare the cutout catalog before using version 3 recipes")
+    if allowed_ids is not None and not allowed_ids <= prepared.by_id.keys():
+        raise ValueError("Snapshot contains cutouts outside the prepared catalog")
+    snapshot = {"kind": "cutout_catalog_snapshot", "schema_version": 2,
+                "catalog_version": prepared.version,
+                "allowed_ids": None if allowed_ids is None else sorted(allowed_ids)}
+    snapshot["snapshot_id"] = _digest(snapshot)
+    return snapshot
+
+
+def snapshot_pool(catalog: Catalog, snapshot: dict, rule: dict) -> list[str]:
+    """Find the frozen eligible IDs for one rule."""
+    if snapshot["schema_version"] == 1:
+        return _pool(snapshot, rule)
+    prepared = catalog.prepared_for_version(snapshot["catalog_version"])
+    pool = prepared.pool(rule)
+    allowed = snapshot["allowed_ids"]
+    if allowed is None:
+        return pool
+    allowed_set = set(allowed)
+    return tuple(cutout_id for cutout_id in pool if cutout_id in allowed_set)
+
+
+def snapshot_record(catalog: Catalog, snapshot: dict, cutout_id: str) -> dict:
+    if snapshot["schema_version"] == 1:
+        return snapshot["records"][cutout_id]
+    row = catalog.prepared_for_version(snapshot["catalog_version"]).by_id[cutout_id]
+    return {"batch": row["batch"], "source_image_id": row["source_image_id"],
+            "species": row["species"], "label": row["label"],
+            "source_class_id": row["source_class_id"], "validated": row["validated"],
+            "area_cm2": row["area_cm2"],
+            "image_path": row["image_path"], "mask_path": row["mask_path"],
+            "metadata_path": row["metadata_path"],
+            "image_sha256": row["image_sha256"], "mask_sha256": row["mask_sha256"],
+            "metadata_sha256": row["metadata_sha256"]}
+
+
 def save_catalog_snapshot(snapshot: dict, directory: Path) -> Path:
     """Persist a content-addressed snapshot for later resolution runs."""
     snapshot = _check_snapshot(snapshot)
@@ -258,18 +304,36 @@ def _pool(snapshot: dict, rule: dict) -> list[str]:
     label = config.CLASS_IDS[rule["class"]]
     return sorted(cutout_id for cutout_id, record in snapshot["records"].items()
                   if record["label"] == label
-                  and record["batch"] in selector["batches"]
+                  and ("batches" not in selector or record["batch"] in selector["batches"])
                   and (not selector["species"] or record["species"] in selector["species"])
                   and selector["bbox_area_cm2"][0] <= record["area_cm2"] < selector["bbox_area_cm2"][1]
                   and (not selector["validated_only"] or record["validated"]))
 
 
 def _check_snapshot(snapshot: object) -> dict:
-    snapshot = _fields(snapshot, {"kind", "schema_version", "batches", "records", "snapshot_id"},
-                       set(), "catalog snapshot")
-    if (snapshot["kind"] != "cutout_catalog_snapshot" or type(snapshot["schema_version"]) is not int or snapshot["schema_version"] != 1
-            or not isinstance(snapshot["records"], dict)
-            or not isinstance(snapshot["snapshot_id"], str)
+    if not isinstance(snapshot, dict):
+        raise ValueError("Invalid catalog snapshot")
+    if snapshot.get("schema_version") == 1:
+        snapshot = _fields(snapshot, {"kind", "schema_version", "batches", "records", "snapshot_id"},
+                           set(), "catalog snapshot")
+    else:
+        snapshot = _fields(snapshot, {"kind", "schema_version", "catalog_version", "allowed_ids", "snapshot_id"},
+                           set(), "catalog snapshot")
+    if snapshot["kind"] != "cutout_catalog_snapshot" or type(snapshot["schema_version"]) is not int:
+        raise ValueError("Invalid catalog snapshot")
+    if snapshot["schema_version"] == 1:
+        if not isinstance(snapshot.get("records"), dict):
+            raise ValueError("Invalid catalog snapshot records")
+    elif snapshot["schema_version"] == 2:
+        if (not isinstance(snapshot.get("catalog_version"), str)
+                or (snapshot.get("allowed_ids") is not None and
+                    (not isinstance(snapshot["allowed_ids"], list)
+                     or any(not isinstance(item, str) for item in snapshot["allowed_ids"])
+                     or snapshot["allowed_ids"] != sorted(set(snapshot["allowed_ids"]))))):
+            raise ValueError("Invalid prepared catalog snapshot")
+    else:
+        raise ValueError("Unsupported catalog snapshot version")
+    if (not isinstance(snapshot.get("snapshot_id"), str)
             or snapshot["snapshot_id"] != _digest({key: value for key, value in snapshot.items()
                                                    if key != "snapshot_id"})):
         raise ValueError("Invalid catalog snapshot or content hash")
@@ -303,7 +367,7 @@ def resolve_recipe(catalog: Catalog, recipe: dict, snapshot: dict, seed: int,
         count = 1 if kind == "slot" else rng.randint(*rule["count"])
         if not count:
             continue
-        pool = _pool(snapshot, rule)
+        pool = snapshot_pool(catalog, snapshot, rule)
         if not pool:
             raise ValueError(f'No eligible cutouts for {rule["id"]}')
         if kind == "slot" and rule["pinned_cutout_id"] is not None:
@@ -323,13 +387,30 @@ def resolve_recipe(catalog: Catalog, recipe: dict, snapshot: dict, seed: int,
         for ordinal in range(count):
             placed = False
             for _ in range(100):
-                choices = [item for item in pool if use_counts[item] < recipe["max_cutout_uses_per_image"]]
-                if not choices:
-                    raise ValueError(f'Cutout reuse limit reached for {rule["id"]}; increase max uses per image or widen its selector')
-                fewest_uses = min(use_counts[item] for item in choices)
-                cutout_id = rng.choice([item for item in choices if use_counts[item] == fewest_uses])
-                record = snapshot["records"][cutout_id]
-                cutout = catalog.get_cutout(cutout_id)
+                if recipe["schema_version"] == 3 and len(pool) > 256:
+                    # Most large pools have unused cutouts. Rejection sampling avoids
+                    # rebuilding a list of every ID for each placement.
+                    cutout_id = None
+                    for _sample in range(64):
+                        candidate = pool[rng.randrange(len(pool))]
+                        if use_counts[candidate] == 0:
+                            cutout_id = candidate
+                            break
+                    if cutout_id is None:
+                        choices = [item for item in pool if use_counts[item] < recipe["max_cutout_uses_per_image"]]
+                        if not choices:
+                            raise ValueError(f'Cutout reuse limit reached for {rule["id"]}; increase max uses per image or widen its selector')
+                        fewest_uses = min(use_counts[item] for item in choices)
+                        cutout_id = rng.choice([item for item in choices if use_counts[item] == fewest_uses])
+                else:
+                    choices = [item for item in pool if use_counts[item] < recipe["max_cutout_uses_per_image"]]
+                    if not choices:
+                        raise ValueError(f'Cutout reuse limit reached for {rule["id"]}; increase max uses per image or widen its selector')
+                    fewest_uses = min(use_counts[item] for item in choices)
+                    cutout_id = rng.choice([item for item in choices if use_counts[item] == fewest_uses])
+                record = snapshot_record(catalog, snapshot, cutout_id)
+                cutout = (catalog.prepared_for_version(snapshot["catalog_version"]).cutout(cutout_id)
+                          if snapshot["schema_version"] == 2 else catalog.get_cutout(cutout_id))
                 if cutout is None or cutout.label != record["label"] or cutout.area_cm2 != record["area_cm2"]:
                     raise ValueError(f'Catalog changed since snapshot: {cutout_id}')
                 rotation = rule["rotation_degrees"]
@@ -390,6 +471,7 @@ def resolve_recipe(catalog: Catalog, recipe: dict, snapshot: dict, seed: int,
             "background": background_id,
             "background_sha256": _file_hash(catalog.backgrounds[background_id]),
             "class_ids": dict(config.CLASS_IDS), "compositor_profile": recipe["compositor_profile"],
+            **({"catalog_version": snapshot["catalog_version"]} if snapshot["schema_version"] == 2 else {}),
             "placements": placements}
 
 
@@ -397,7 +479,7 @@ def verify_resolved_scene(catalog: Catalog, scene: object) -> dict:
     scene = _fields(scene, {"kind", "schema_version", "recipe_id", "recipe_revision",
                             "recipe_sha256", "catalog_snapshot_id", "seed", "sample_index",
                             "sample_seed", "background", "background_sha256", "class_ids",
-                            "compositor_profile", "placements"}, set(), "resolved scene")
+                            "compositor_profile", "placements"}, {"catalog_version"}, "resolved scene")
     if (scene["kind"] != "resolved_scene" or type(scene["schema_version"]) is not int
             or scene["schema_version"] != 1 or scene["class_ids"] != config.CLASS_IDS
             or scene["compositor_profile"] not in ("soil_match_v2", "soil_match_v3")
@@ -414,7 +496,8 @@ def verify_resolved_scene(catalog: Catalog, scene: object) -> dict:
                 and (not isinstance(compositor, dict)
                      or compositor.get("profile") != "soil_match_v3")):
             raise ValueError("Resolved scene compositor profile disagrees with placement")
-        cutout = catalog.get_cutout(placement.get("cutout_id"))
+        cutout = (catalog.prepared_for_version(scene["catalog_version"]).cutout(placement.get("cutout_id"))
+                  if scene.get("catalog_version") else catalog.get_cutout(placement.get("cutout_id")))
         source = placement.get("source")
         if cutout is None or not isinstance(source, dict) or cutout.metadata is None:
             raise ValueError("Resolved scene cutout is unavailable")

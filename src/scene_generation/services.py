@@ -15,7 +15,7 @@ from PIL import Image
 from . import config
 from .catalog import Catalog, area_bin
 from .engine import _masked_bounds
-from .recipe_contract import (build_catalog_snapshot, resolve_recipe,
+from .recipe_contract import (build_catalog_snapshot, build_prepared_snapshot, resolve_recipe,
                               save_catalog_snapshot, validate_recipe)
 
 
@@ -83,6 +83,16 @@ class RecipePreviewService:
 
     def resolve(self, recipe: dict, seed: int, sample_index: int) -> dict:
         recipe = validate_recipe(recipe)
+        if recipe["schema_version"] == 3:
+            prepared = self.catalog.prepared
+            if prepared is None:
+                raise ValueError("Prepare the cutout catalog before previewing version 3 recipes")
+            for rule in [*recipe["slots"], *recipe["zone_groups"]]:
+                if (rule.get("count", [1, 1])[1] > 0 and not prepared.pool(rule)):
+                    raise ValueError(f'No eligible cutouts for {rule["id"]}')
+            snapshot = build_prepared_snapshot(self.catalog)
+            save_catalog_snapshot(snapshot, self.output_root / "snapshots")
+            return resolve_recipe(self.catalog, recipe, snapshot, seed, sample_index)
         batches = sorted({batch for rule in [*recipe["slots"], *recipe["zone_groups"]]
                           for batch in rule["selector"]["batches"]})
         if not batches:

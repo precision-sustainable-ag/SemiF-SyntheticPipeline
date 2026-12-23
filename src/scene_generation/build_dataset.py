@@ -23,7 +23,8 @@ import yaml
 from . import config
 from .catalog import Catalog, Cutout, area_bin
 from .engine import save_scene
-from .recipe_contract import build_catalog_snapshot, resolve_recipe, save_catalog_snapshot, validate_recipe
+from .recipe_contract import (build_catalog_snapshot, build_prepared_snapshot, resolve_recipe,
+                              save_catalog_snapshot, snapshot_pool, validate_recipe)
 
 
 SPLITS = ("train", "val", "test")
@@ -187,7 +188,7 @@ def _load_plan(path: Path) -> dict:
 def _matches(cutout: Cutout, rule: dict, weed_species: set[str] | None) -> bool:
     selector = rule["selector"]
     return (cutout.label == config.CLASS_IDS[rule["class"]]
-            and cutout.batch in selector["batches"]
+            and ("batches" not in selector or cutout.batch in selector["batches"])
             and cutout.source_image_id is not None
             and area_bin(cutout.area_cm2) is not None
             and (cutout.label != 2 or weed_species is None or cutout.species in weed_species)
@@ -200,8 +201,15 @@ def _matches(cutout: Cutout, rule: dict, weed_species: set[str] | None) -> bool:
 def _eligible_pools(catalog: Catalog, plan: dict) -> tuple[dict, dict[str, Cutout]]:
     batches = sorted({batch for entry in plan["recipes"] for rule in
                       [*entry["recipe"]["slots"], *entry["recipe"]["zone_groups"]]
-                      for batch in rule["selector"]["batches"]})
-    cutouts = {item.id: item for batch in batches for item in catalog.eligible(batch)}
+                      for batch in rule["selector"].get("batches", [])})
+    legacy_cutouts = {item.id: item for batch in batches for item in catalog.eligible(batch)}
+    prepared_cutouts = {}
+    if any(entry["recipe"]["schema_version"] == 3 for entry in plan["recipes"]):
+        if catalog.prepared is None:
+            raise ValueError("Prepare the cutout catalog before building version 3 recipes")
+        prepared_cutouts = {row["id"]: catalog.prepared.cutout(row["id"])
+                            for row in catalog.prepared.rows}
+    cutouts = {**legacy_cutouts, **prepared_cutouts}
     pools = {}
     for entry in plan["recipes"]:
         recipe = entry["recipe"]
@@ -209,7 +217,9 @@ def _eligible_pools(catalog: Catalog, plan: dict) -> tuple[dict, dict[str, Cutou
             if "count" in rule and rule["count"][1] == 0:
                 continue
             key = (recipe["recipe_id"], rule["id"])
-            pools[key] = {item.id for item in cutouts.values()
+            candidates = (prepared_cutouts if recipe["schema_version"] == 3
+                          else legacy_cutouts)
+            pools[key] = {item.id for item in candidates.values()
                           if _matches(item, rule, plan["weed_species"])}
             if not pools[key]:
                 raise ValueError(f"No eligible DB cutouts for {key}; check its selector and weed_species")
@@ -360,7 +370,7 @@ def _preflight(plan: dict, catalog: Catalog, pools: dict, used: dict[str, Cutout
     for entry in plan["recipes"]:
         recipe = entry["recipe"]
         batches = sorted({batch for rule in [*recipe["slots"], *recipe["zone_groups"]]
-                          for batch in rule["selector"]["batches"]})
+                          for batch in rule["selector"].get("batches", [])})
         for split, count in entry["counts"].items():
             if not count:
                 continue
@@ -371,10 +381,11 @@ def _preflight(plan: dict, catalog: Catalog, pools: dict, used: dict[str, Cutout
                 raise ValueError(f"No cutouts for {recipe['recipe_id']}/{split}")
             if not any(value == split for value in backgrounds.values()):
                 raise ValueError(f"No backgrounds for {split}")
-            snapshot = build_catalog_snapshot(catalog, batches, ids)
+            snapshot = (build_prepared_snapshot(catalog, ids) if recipe["schema_version"] == 3
+                        else build_catalog_snapshot(catalog, batches, ids))
             for rule in [*recipe["slots"], *recipe["zone_groups"]]:
                 maximum = 1 if "anchor_xy" in rule else rule["count"][1]
-                if maximum and not any(id in snapshot["records"] for id in pools[(recipe["recipe_id"], rule["id"])]):
+                if maximum and not snapshot_pool(catalog, snapshot, rule):
                     raise ValueError(f"No valid snapshotted cutouts for {recipe['recipe_id']}/{split}/{rule['id']}")
             prepared.append({**entry, "split": split, "count": count, "snapshot": snapshot})
     return prepared
@@ -410,7 +421,8 @@ def build_dataset(plan_path: Path, *, check_only: bool = False, resume: bool = F
         recipe, split, snapshot = task["recipe"], task["split"], task["snapshot"]
         rule_counts = {}
         for rule in [*recipe["slots"], *recipe["zone_groups"]]:
-            ids = pools.get((recipe["recipe_id"], rule["id"]), set()) & snapshot["records"].keys()
+            ids = pools.get((recipe["recipe_id"], rule["id"]), set()) & set(
+                snapshot["records"] if snapshot["schema_version"] == 1 else snapshot["allowed_ids"])
             rule_counts[rule["id"]] = {
                 "cutouts": len(ids),
                 "source_images": len({(used[id].batch, used[id].source_image_id) for id in ids}),
